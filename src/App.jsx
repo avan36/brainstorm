@@ -332,7 +332,10 @@ export default function App() {
       focusRoom ? `ROOM: ${roomLabel(focusRoom)} only` : 'ROOM: all rooms',
       '',
       'PANEL',
-      ...(crew.length ? crew.map(agent => `- ${agent.name} — ${agent.role} [${agent.cognition}]`) : ['(none yet)']),
+      // Where each panellist is standing, not just who they are: half the run is
+      // people walking into side rooms, and a pasted log with no rooms in it
+      // reads as one conversation that keeps changing subject.
+      ...(crew.length ? crew.map(agent => `- ${agent.name} — ${agent.role} [${agent.cognition}] · in ${roomLabel(agent.room)}`) : ['(none yet)']),
       '',
       'ACTIVITY',
       ...visibleEntries.map(entry => {
@@ -346,7 +349,10 @@ export default function App() {
     if (shown.length) {
       lines.push('', 'PROPOSALS');
       for (const idea of shown) {
-        lines.push(`- ${idea.pid} “${idea.title}” — ${idea.author} · ▲${idea.votes}${winner === idea.pid ? ' · WINNER' : ''}`);
+        // The board shows where a proposal was pinned and whether it was carried
+        // back; those are the two facts that say whether the whole room saw it.
+        const where = idea.carried ? `${idea.room} · carried` : idea.room;
+        lines.push(`- ${idea.pid} “${idea.title}” — ${idea.author} · ${where} · ▲${idea.votes}${winner === idea.pid ? ' · WINNER' : ''}`);
         lines.push(`  ${idea.text}`);
       }
     }
