@@ -646,10 +646,16 @@ def _persona_card(p: Any) -> str:
 
 def llm_turn(persona: Any, context: str, *, model: str | None = None) -> dict:
     from .llm import MODEL, complete_json
+    from .personality import no_preamble
 
-    return complete_json(
+    turn = complete_json(
         f"{TURN_SYSTEM}\n\n{_persona_card(persona)}", context, temperature=0.9, model=model or MODEL
     )
+    # Same throat-clearing opener as the pitches, same trim — the line should
+    # start at the idea.
+    if isinstance(turn.get("speak"), str):
+        turn["speak"] = no_preamble(turn["speak"])
+    return turn
 
 
 def llm_vote(persona: Any, question: str, *, model: str | None = None) -> bool:
