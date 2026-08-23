@@ -14,11 +14,12 @@ import threading
 import uuid
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from mitral import brief as briefs
 from mitral.fixture import canned_deliberation, canned_extra, canned_reply, canned_session
 from mitral.llm import FAST_MODEL, MODEL, PROVIDER, configured
 from mitral.meeting import Meeting, llm_turn, llm_vote
@@ -61,6 +62,7 @@ class ReplyRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=500)
     message: str = Field(min_length=1, max_length=2_000)
     persona: dict
+    brief: dict | None = None
 
 
 class StopRequest(BaseModel):
@@ -80,6 +82,10 @@ class MeetingRequest(BaseModel):
     # fast = small model, short turn budget. deep = large model, longer budget.
     depth: Literal["fast", "deep"] = "deep"
     cast: list[dict] | None = None
+    # A document the panel reviews, as returned by /api/brief. It round-trips
+    # through the browser the same way `cast` does rather than living in a
+    # server-side cache that would need a lifetime nobody asked for.
+    brief: dict | None = None
 
 
 # Model + turn-budget knobs per depth. Votes always use FAST_MODEL regardless
@@ -135,6 +141,30 @@ def health() -> dict[str, object]:
     }
 
 
+@app.post("/api/brief")
+async def upload_brief(file: UploadFile = File(...)) -> dict[str, object]:
+    """Read an uploaded PDF into the brief the panel will argue over.
+
+    Nothing is stored: the extracted text goes straight back to the browser,
+    which sends it with each meeting request. Every rejection is a 422 with a
+    sentence the user can act on — a PDF that won't parse is an ordinary thing
+    someone does, not a server fault.
+    """
+    name = os.path.basename(file.filename or "brief.pdf")
+    if not name.lower().endswith(".pdf"):
+        raise HTTPException(status_code=422, detail="that needs to be a PDF")
+    # Read with one byte of headroom so an oversized file is caught here rather
+    # than after we have pulled the whole thing into memory.
+    data = await file.read(briefs.MAX_BYTES + 1)
+    try:
+        doc = briefs.read_pdf(data, name)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception as exc:  # pypdf raises plenty that isn't ValueError
+        raise HTTPException(status_code=422, detail=f"couldn't read that PDF ({str(exc)[:160]})") from exc
+    return doc.model_dump()
+
+
 @app.post("/api/meeting")
 def meeting(body: MeetingRequest) -> dict[str, object]:
     """Run one orchestrated meeting to completion and return its event log.
@@ -148,10 +178,14 @@ def meeting(body: MeetingRequest) -> dict[str, object]:
     # DEV_MODE outranks the engine flag: the whole point is not to spend a minute
     # of sequential Claude calls (or any credits) every time you reload the UI.
     live = _live(body)
+    doc = _brief(body.brief)
     seed = body.seed if body.seed is not None else random.randrange(1 << 30)
     try:
         if live:
-            cast = generate_cast(body.topic, body.panellists, seed, body.mode)
+            cast = generate_cast(
+                body.topic, body.panellists, seed, body.mode,
+                briefs.excerpt(doc) if doc else None,
+            )
             turn_model = settings["turn_model"]
             turn_fn = lambda persona, context: llm_turn(persona, context, model=turn_model)
             vote_fn = llm_vote
@@ -159,7 +193,7 @@ def meeting(body: MeetingRequest) -> dict[str, object]:
             cast = mock_cast(body.topic, body.panellists, seed, body.mode)
             driver = MockDriver(body.topic, cast, seed)
             turn_fn, vote_fn = driver.turn, driver.vote
-        result = Meeting(body.topic, cast, **_run_args(body, cast, seed, settings, turn_fn, vote_fn)).run()
+        result = Meeting(body.topic, cast, **_run_args(body, cast, seed, settings, turn_fn, vote_fn, doc)).run()
     except HTTPException:
         raise
     except Exception as exc:
@@ -186,6 +220,7 @@ def meeting_stream(body: MeetingRequest) -> StreamingResponse:
         raise HTTPException(status_code=422, detail=f"mode must be one of {sorted(MODES)}")
     settings = DEPTH_SETTINGS[body.depth]
     live = _live(body)
+    doc = _brief(body.brief)
     seed = body.seed if body.seed is not None else random.randrange(1 << 30)
     stream_id = uuid.uuid4().hex
     stop = threading.Event()
@@ -199,16 +234,18 @@ def meeting_stream(body: MeetingRequest) -> StreamingResponse:
         try:
             yield encode("meta", id=stream_id, topic=body.topic, engine="llm" if live else "mock",
                          provider=PROVIDER if live else "mock", model=settings["turn_model"] if live else "mock",
-                         depth=body.depth, seed=seed)
+                         depth=body.depth, seed=seed,
+                         brief={"filename": doc.filename, "pages": doc.pages} if doc else None)
             if body.cast:
                 try:
                     source = iter(Persona(**person) for person in body.cast)
                 except Exception as exc:
                     raise HTTPException(status_code=422, detail="that isn't a valid panel") from exc
             else:
-                source = generate_cast_iter(body.topic, body.panellists, seed, body.mode) if live else iter(
-                    mock_cast(body.topic, body.panellists, seed, body.mode)
-                )
+                source = generate_cast_iter(
+                    body.topic, body.panellists, seed, body.mode,
+                    briefs.excerpt(doc) if doc else None,
+                ) if live else iter(mock_cast(body.topic, body.panellists, seed, body.mode))
             for person in source:
                 if stop.is_set():
                     return  # stopped mid-casting; each persona is its own model call
@@ -226,7 +263,7 @@ def meeting_stream(body: MeetingRequest) -> StreamingResponse:
                 turn_fn, vote_fn = driver.turn, driver.vote
 
             updates: queue.Queue = queue.Queue()
-            run_args = _run_args(body, cast, seed, settings, turn_fn, vote_fn)
+            run_args = _run_args(body, cast, seed, settings, turn_fn, vote_fn, doc)
 
             def run_meeting() -> None:
                 try:
@@ -357,14 +394,17 @@ def respond(body: ReplyRequest) -> dict[str, str]:
     if DEV_MODE:
         return {"text": canned_reply(persona, body.message)}
     _require_key()
+    doc = _brief(body.brief)
     try:
-        return {"text": reply(persona, body.topic, body.message)}
+        return {"text": reply(persona, body.topic, body.message,
+                              brief=briefs.render(doc) if doc else None)}
     except Exception as exc:
         raise _upstream(exc) from exc
 
 
 def _run_args(
-    body: MeetingRequest, cast: list[Persona], seed: int, settings: dict, turn_fn, vote_fn
+    body: MeetingRequest, cast: list[Persona], seed: int, settings: dict, turn_fn, vote_fn,
+    doc: briefs.Brief | None = None,
 ) -> dict:
     """Everything the orchestrator needs for one run, after the mode has had its say.
 
@@ -375,10 +415,22 @@ def _run_args(
         "turn_fn": turn_fn,
         "vote_fn": vote_fn,
         "seed": seed,
+        # Rendered here rather than in the orchestrator: `Meeting` takes a plain
+        # string and never learns that PDFs exist.
+        "brief": briefs.render(doc) if doc else None,
         "working_rooms": not body.plenary_only,
         "total_turn_cap": settings["total_turn_cap"],
         "room_turn_cap": settings["room_turn_cap"],
     })
+
+
+def _brief(payload: dict | None) -> briefs.Brief | None:
+    """The document the browser sent back, validated. A bad shape is the user's
+    problem to see, the same as a bad cast."""
+    try:
+        return briefs.parse(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def _agents(cast: list[Persona]) -> list[dict]:
