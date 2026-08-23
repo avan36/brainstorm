@@ -1,12 +1,10 @@
-import VoiceInput from './VoiceInput';
-
 export default function Setup({ topic, setTopic, panellists, setPanellists, mode, setMode, depth, setDepth, start, error }) {
   return <main className="setup card">
     <p className="eyebrow">One stage for every way of thinking</p>
     <h1>What should the gang brainstorm?</h1>
     <p className="intro">Dream freely, make an idea practical, test its weak spots, and converge on a decision—all without leaving the stage.</p>
     <form className="topic-form" onSubmit={(event) => { event.preventDefault(); start(); }}>
-      <VoiceInput value={topic} onChange={(event) => setTopic(typeof event === 'string' ? event : event.target.value)} aria-label="Brainstorm topic" />
+      <input value={topic} onChange={(event) => setTopic(event.target.value)} aria-label="Brainstorm topic" />
       <button className="button" type="submit">Spawn the session</button>
     </form>
     <div className="setup-options">
@@ -29,7 +27,7 @@ export default function Setup({ topic, setTopic, panellists, setPanellists, mode
         </select>
       </label>
     </div>
-    <p className="intro">The panel is written from scratch by Mistral every run—no two sessions have the same people in the room.</p>
+    <p className="intro">The panel is written from scratch by Claude every run—no two sessions have the same people in the room.</p>
     {error && <p className="setup-error" role="alert">⚠️ {error}</p>}
   </main>;
 }

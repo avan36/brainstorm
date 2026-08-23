@@ -30,7 +30,7 @@ Brainstorm Stage turns one prompt into a lively, structured workshop. A fresh ca
 
 ## Quick start
 
-You’ll need Python 3.11+, Node.js 20+, and a [Mistral API key](https://console.mistral.ai/).
+You’ll need Python 3.11+, Node.js 20+, and an [Anthropic API key](https://console.anthropic.com/).
 
 ```bash
 git clone https://github.com/dhruthik/mitral.ai.git
@@ -41,7 +41,7 @@ cp .env.example .env
 Add your key to `.env`:
 
 ```env
-MISTRAL_API_KEY=your-key
+ANTHROPIC_API_KEY=your-key
 ```
 
 Start the API:
@@ -68,8 +68,8 @@ The defaults work for local development. These environment variables are optiona
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
-| `MISTRAL_MODEL` | `mistral-large-latest` | Deep deliberation model |
-| `MISTRAL_FAST_MODEL` | `mistral-small-latest` | Casting and fast-session model |
+| `CLAUDE_MODEL` | `claude-haiku-4-5` | Deep deliberation model |
+| `CLAUDE_FAST_MODEL` | `claude-haiku-4-5` | Casting and fast-session model |
 | `VITE_API_URL` | `http://localhost:8000` | API URL used by the browser |
 | `FRONTEND_ORIGIN` | `http://localhost:5173` | Allowed browser origin for CORS |
 | `DEV_MODE` | `0` | Use the instant, prewritten UI fixture when set to `1` |
@@ -80,7 +80,7 @@ Set `DEV_MODE=1` in `.env` and restart the API to work on the interface without 
 
 ## How it works
 
-The React/Vite frontend streams meeting events from a FastAPI backend. The backend generates an intentionally varied cast, orchestrates plenary and breakout-room turns, and keeps the Mistral API key out of the browser. The frontend animates those events into the stage, transcript, proposal board, and final decision trail.
+The React/Vite frontend streams meeting events from a FastAPI backend. The backend generates an intentionally varied cast, orchestrates plenary and breakout-room turns, and keeps the Claude API key out of the browser. The frontend animates those events into the stage, transcript, proposal board, and final decision trail.
 
 ```text
 prompt → cast → proposals → breakout rooms → votes → verdict

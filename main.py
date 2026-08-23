@@ -1,6 +1,6 @@
 """HTTP gateway for Brainstorm Stage.
 
-The browser never sees the Mistral key: every call goes through here and out via
+The browser never sees the Claude key: every call goes through here and out via
 `mitral.llm`. Generating a panel is a sequence of a dozen-odd model calls, so the
 session endpoint is slow by design — the UI shows a loading state rather than
 pretending with canned dialogue. The exception is DEV_MODE (off by default), which
@@ -14,13 +14,13 @@ import threading
 import uuid
 from typing import Literal
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from mitral.fixture import canned_deliberation, canned_extra, canned_reply, canned_session
-from mitral.llm import FAST_MODEL, MODEL, PROVIDER, configured, transcribe
+from mitral.llm import FAST_MODEL, MODEL, PROVIDER, configured
 from mitral.meeting import Meeting, llm_turn, llm_vote
 from mitral.mock import MockDriver, mock_cast
 from mitral.personality import (
@@ -73,7 +73,8 @@ class MeetingRequest(BaseModel):
     # Cast flavour, and — for politics — how the room itself behaves.
     mode: str = Field(default="grounded")  # grounded | wild | politics
     seed: int | None = None
-    # auto = selected provider when its API key is set, offline mock otherwise
+    # auto and llm both mean Claude. mock is the offline demo and you only get
+    # it by asking for it — a missing key is an error, never a silent downgrade.
     engine: Literal["auto", "mock", "llm"] = "auto"
     plenary_only: bool = False
     # fast = small model, short turn budget. deep = large model, longer budget.
@@ -103,13 +104,13 @@ DEFAULT_ORIGINS = [
 ]
 
 # Dev mode serves the prewritten panel in mitral.fixture instead of calling
-# Mistral: instant, free, and the same response shape. Off by default — set
+# Claude: instant, free, and the same response shape. Off by default — set
 # DEV_MODE=1 to work on the UI without spending a minute (and money) per run.
 DEV_MODE = os.getenv("DEV_MODE", "0").lower() not in ("0", "false", "no", "")
 
 # Live streams, so the browser can actually call a halt: stream id -> flag that
 # the casting loop and the meeting thread both poll. Without it, hanging up only
-# stops the *playback* — the panel keeps talking to Mistral on our bill until it
+# stops the *playback* — the panel keeps talking to Claude on our bill until it
 # hits its turn cap.
 _stops: dict[str, threading.Event] = {}
 
@@ -145,12 +146,8 @@ def meeting(body: MeetingRequest) -> dict[str, object]:
         raise HTTPException(status_code=422, detail=f"mode must be one of {sorted(MODES)}")
     settings = DEPTH_SETTINGS[body.depth]
     # DEV_MODE outranks the engine flag: the whole point is not to spend a minute
-    # of sequential Mistral calls (or any credits) every time you reload the UI.
-    live = not DEV_MODE and (
-        body.engine == "llm" or (body.engine == "auto" and configured())
-    )
-    if body.engine == "llm" and not DEV_MODE:
-        _require_key()
+    # of sequential Claude calls (or any credits) every time you reload the UI.
+    live = _live(body)
     seed = body.seed if body.seed is not None else random.randrange(1 << 30)
     try:
         if live:
@@ -188,11 +185,7 @@ def meeting_stream(body: MeetingRequest) -> StreamingResponse:
     if body.mode not in MODES:
         raise HTTPException(status_code=422, detail=f"mode must be one of {sorted(MODES)}")
     settings = DEPTH_SETTINGS[body.depth]
-    live = not DEV_MODE and (
-        body.engine == "llm" or (body.engine == "auto" and configured())
-    )
-    if body.engine == "llm" and not DEV_MODE:
-        _require_key()
+    live = _live(body)
     seed = body.seed if body.seed is not None else random.randrange(1 << 30)
     stream_id = uuid.uuid4().hex
     stop = threading.Event()
@@ -370,34 +363,6 @@ def respond(body: ReplyRequest) -> dict[str, str]:
         raise _upstream(exc) from exc
 
 
-MAX_AUDIO_BYTES = 15 * 1024 * 1024  # ~a couple minutes of webm/opus; plenty for a topic
-
-
-@app.post("/api/transcribe")
-async def transcribe_topic(file: UploadFile = File(...)) -> dict[str, str]:
-    """Speech-to-text for the "speak your topic" mic button.
-
-    Unlike the other endpoints this ignores DEV_MODE: a canned transcript
-    would be meaningless for testing real speech input, so this always needs
-    a real key regardless of whether the rest of the app is in dev mode. It
-    also needs MISTRAL_API_KEY because Voxtral handles the transcription.
-    """
-    if not os.getenv("MISTRAL_API_KEY"):
-        raise HTTPException(status_code=503, detail="MISTRAL_API_KEY is not set in .env — voice input needs Mistral specifically")
-    data = await file.read()
-    if not data:
-        raise HTTPException(status_code=422, detail="no audio received")
-    if len(data) > MAX_AUDIO_BYTES:
-        raise HTTPException(status_code=413, detail="that recording is too long — keep it under a couple minutes")
-    try:
-        text = transcribe(data, file.filename or "audio.webm")
-    except Exception as exc:
-        raise _upstream(exc) from exc
-    if not text.strip():
-        raise HTTPException(status_code=422, detail="couldn't make out any speech in that recording")
-    return {"text": text}
-
-
 def _run_args(
     body: MeetingRequest, cast: list[Persona], seed: int, settings: dict, turn_fn, vote_fn
 ) -> dict:
@@ -440,21 +405,36 @@ def _model() -> str:
     return "dev fixture · no API calls" if DEV_MODE else MODEL
 
 
+def _live(body: MeetingRequest) -> bool:
+    """Is this run going to Claude?
+
+    Only an explicit `engine: "mock"` (or DEV_MODE) buys the offline demo. A
+    missing key used to quietly deal the canned panel instead, which looks like
+    a working session until you notice every run says the same things.
+    """
+    if DEV_MODE or body.engine == "mock":
+        return False
+    _require_key()
+    return True
+
+
 def _require_key() -> None:
     if not configured():
         raise HTTPException(
             status_code=503,
-            detail="MISTRAL_API_KEY is not set in .env",
+            detail="ANTHROPIC_API_KEY is not set in .env",
         )
 
 
 def _upstream(exc: Exception) -> HTTPException:
     status = getattr(exc, "status_code", None)
     if status == 429:
-        return HTTPException(status_code=429, detail="Mistral rate limit hit — give it a moment and retry")
+        return HTTPException(status_code=429, detail="Claude rate limit hit — give it a moment and retry")
+    if status == 529:
+        return HTTPException(status_code=503, detail="Claude is overloaded — give it a moment and retry")
     if status == 401:
-        return HTTPException(status_code=502, detail="Mistral rejected the API key")
-    return HTTPException(status_code=502, detail=f"Mistral call failed: {str(exc)[:300]}")
+        return HTTPException(status_code=502, detail="Claude rejected the API key")
+    return HTTPException(status_code=502, detail=f"Claude call failed: {str(exc)[:300]}")
 
 
 def _slug(name: str) -> str:
