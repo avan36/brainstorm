@@ -7,7 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 mitral.ai / "Brainstorm Stage": you give it a topic, and a cast of LLM-written
 personalities pitch ideas, stress-test the strongest one, and pick a winner.
 A React (Vite) frontend talks to a FastAPI gateway, which is the only thing that
-ever sees the Mistral API key.
+ever sees the Claude API key.
 
 ## Commands
 
@@ -20,13 +20,14 @@ source .venv/bin/activate && uvicorn main:app --reload --port 8000
 Frontend (second terminal): `npm run dev` (Vite, port 5173) · `npm run build` · `npm run preview`
 
 **Dev mode is off by default.** With `DEV_MODE=1` in `.env` (restart uvicorn), every
-endpoint serves the prewritten panel in `mitral/fixture.py` instead of calling Mistral —
+endpoint serves the prewritten panel in `mitral/fixture.py` instead of calling Claude —
 instant, free, same response shape, and the topic chip in the UI reads
 `dev fixture · no API calls` so you can see it. Always the same eight panellists talking
 about a night cafe regardless of the topic you type.
 
 Check the key is wired: `curl http://localhost:8000/api/health` — `llm_configured: false`
-means `MISTRAL_API_KEY` isn't in the root `.env`.
+means `ANTHROPIC_API_KEY` isn't in the root `.env`. Without it the meeting endpoints
+return 503; they never quietly fall back to the offline mock.
 
 Drive the engine without the web app (fastest way to iterate on prompts):
 
@@ -45,12 +46,12 @@ runs on defaults with `@vitejs/plugin-react` auto-detected.
 
 Three layers, each one file deep:
 
-- `mitral/llm.py` — the *only* place that touches the Mistral SDK. `complete_json()`
-  forces JSON mode, retries 429s with exponential backoff (the free tier rate-limits at
-  roughly a request a second and we call in tight sequence), and unwraps the
-  single-key envelopes / stray arrays the model sometimes returns. Swapping providers
-  is meant to be a one-file change. Two models: `MODEL` (large, for deliberation),
-  `FAST_MODEL` (small, for persona writing — a dozen short calls per session).
+- `mitral/llm.py` — the *only* place that touches the Anthropic SDK. `complete_json()`
+  asks for JSON in the system prompt (Claude has no JSON mode to switch on), leaves 429
+  backoff to the SDK's own retries, and unwraps the single-key envelopes / stray arrays
+  the model sometimes returns. Swapping providers is meant to be a one-file change. Two
+  models — `MODEL` for deliberation, `FAST_MODEL` for persona writing — both Haiku by
+  default, so the split only matters if you point one at something bigger.
 - `mitral/personality.py` — all the generation logic and prompts, plus a CLI. No HTTP.
 - `main.py` — FastAPI. Validation, CORS, error mapping, and the "stage furniture"
   (glyph/colour/id per agent) that the model doesn't produce.
@@ -103,7 +104,7 @@ monologues.
 
 ### Session flow
 
-`POST /api/session` is ~a dozen *sequential* Mistral calls and takes roughly a minute:
+`POST /api/session` is ~a dozen *sequential* Claude calls and takes roughly a minute:
 `generate_cast` → `first_takes` (one pitch per panellist, each aware of prior pitches)
 → `deliberate` (one call producing the plan beat, the stress-test beat, and the
 winner). That slowness is by design — there is no canned dialogue anywhere. The UI
@@ -116,7 +117,7 @@ voice mid-session, sending the existing cast so the newcomer stays orthogonal) a
 keeps the authoritative session in a `useRef` and mutates it when a panellist is added
 so quorum and @mentions stay in step.
 
-Pause only freezes playback; the panel keeps talking to Mistral server-side. **Stop**
+Pause only freezes playback; the panel keeps talking to Claude server-side. **Stop**
 is the real halt: `/api/meeting/stop` sets the `threading.Event` registered for that
 stream id (handed to the client in the `meta` frame), which `Meeting.run` polls
 between turns via `should_stop` and the casting loop checks per persona. The stream
