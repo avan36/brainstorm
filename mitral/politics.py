@@ -72,12 +72,14 @@ AGENDAS = [
     "you think the room is about to make an expensive mistake and you intend to make it expensive to make",
 ]
 
-# Getting something adopted here takes a bloc, a supermajority, a few rounds of
+# Getting something adopted here takes a bloc, the whole room, a few rounds of
 # groundwork, and patience after a defeat. Compare the defaults in
 # `MeetingRules`: one seconder, a simple majority, vote whenever you like.
+# Unanimity is the point of this mode: nobody can be steamrollered, so the one
+# person who hates the idea has to be bought off or answered before it carries.
 RULES = MeetingRules(
     seconders_to_call_vote=2,
-    vote_margin=0.66,
+    vote_margin=1.0,
     earliest_vote_round=3,
     cooling_off_rounds=2,
 )
@@ -86,8 +88,11 @@ RULES = MeetingRules(
 # of them — otherwise the run hits its budget mid-negotiation and the cap picks
 # the winner, which is the one ending this mode should never have. Panellists who
 # make you pay for an upvote need longer to assemble a bloc than ones who hand
-# them out, so this buys more headroom than the rules alone would suggest.
-TURN_STRETCH = 1.9
+# them out, so this buys more headroom than the rules alone would suggest. Under
+# unanimity a bloc is not enough — the last holdout has to be bought too, and in
+# offline runs that is worth roughly another half-again of budget: below ~2.5 the
+# cap, not the room, picks the winner in most sessions.
+TURN_STRETCH = 2.6
 
 POLITICS_SYSTEM = """You invent members of a brainstorming panel that is also, \
 unmistakably, an organisation. These are competent colleagues with real \

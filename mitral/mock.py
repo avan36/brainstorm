@@ -277,9 +277,15 @@ class MockDriver:
 
     @staticmethod
     def _needed(context: str, others: list[str]) -> int:
-        """How many other panellists must be behind a proposal before a vote on
-        it will be accepted. The room says so in its standing orders when it is
-        more than one; the orchestrator never asks for more than the room holds."""
+        """How many other panellists must be behind a proposal before it is
+        worth putting to the room. Normally the seconder count the standing
+        orders name; the orchestrator never asks for more than the room holds.
+
+        Where the room adopts only by unanimity the seconders are not the real
+        bar — a motion you may call but cannot win costs the room a cooling-off
+        — so the target is everybody, and the last holdout has to be bought."""
+        if "takes every panellist in the room" in context:
+            return max(len(others), 1)
         m = re.search(r"needs (\d+) upvotes from other panellists", context)
         return max(1, min(int(m.group(1)) if m else 1, max(len(others), 1)))
 
