@@ -35,6 +35,7 @@ from mitral.personality import (
     one_take,
     reply,
 )
+from mitral.politics import tune as politics_tune
 
 # Stage furniture. The model names the panellists; these just keep each one
 # visually distinct on the stage.
@@ -69,7 +70,8 @@ class StopRequest(BaseModel):
 class MeetingRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=500)
     panellists: int = Field(default=4, ge=2, le=8)
-    mode: str = Field(default="grounded")  # cast flavor: grounded | wild
+    # Cast flavour, and — for politics — how the room itself behaves.
+    mode: str = Field(default="grounded")  # grounded | wild | politics
     seed: int | None = None
     # auto = selected provider when its API key is set, offline mock otherwise
     engine: Literal["auto", "mock", "llm"] = "auto"
@@ -160,16 +162,7 @@ def meeting(body: MeetingRequest) -> dict[str, object]:
             cast = mock_cast(body.topic, body.panellists, seed, body.mode)
             driver = MockDriver(body.topic, cast, seed)
             turn_fn, vote_fn = driver.turn, driver.vote
-        result = Meeting(
-            body.topic,
-            cast,
-            turn_fn=turn_fn,
-            vote_fn=vote_fn,
-            seed=seed,
-            working_rooms=not body.plenary_only,
-            total_turn_cap=settings["total_turn_cap"],
-            room_turn_cap=settings["room_turn_cap"],
-        ).run()
+        result = Meeting(body.topic, cast, **_run_args(body, cast, seed, settings, turn_fn, vote_fn)).run()
     except HTTPException:
         raise
     except Exception as exc:
@@ -240,18 +233,14 @@ def meeting_stream(body: MeetingRequest) -> StreamingResponse:
                 turn_fn, vote_fn = driver.turn, driver.vote
 
             updates: queue.Queue = queue.Queue()
+            run_args = _run_args(body, cast, seed, settings, turn_fn, vote_fn)
 
             def run_meeting() -> None:
                 try:
                     result = Meeting(
                         body.topic,
                         cast,
-                        turn_fn=turn_fn,
-                        vote_fn=vote_fn,
-                        seed=seed,
-                        working_rooms=not body.plenary_only,
-                        total_turn_cap=settings["total_turn_cap"],
-                        room_turn_cap=settings["room_turn_cap"],
+                        **run_args,
                         on_event=lambda event: updates.put(("event", event.model_dump())),
                         should_stop=stop.is_set,
                     ).run()
@@ -407,6 +396,24 @@ async def transcribe_topic(file: UploadFile = File(...)) -> dict[str, str]:
     if not text.strip():
         raise HTTPException(status_code=422, detail="couldn't make out any speech in that recording")
     return {"text": text}
+
+
+def _run_args(
+    body: MeetingRequest, cast: list[Persona], seed: int, settings: dict, turn_fn, vote_fn
+) -> dict:
+    """Everything the orchestrator needs for one run, after the mode has had its say.
+
+    `politics_tune` is the only place a mode changes how the meeting itself
+    behaves; every other mode gets these arguments back untouched.
+    """
+    return politics_tune(body.mode, cast, seed, {
+        "turn_fn": turn_fn,
+        "vote_fn": vote_fn,
+        "seed": seed,
+        "working_rooms": not body.plenary_only,
+        "total_turn_cap": settings["total_turn_cap"],
+        "room_turn_cap": settings["room_turn_cap"],
+    })
 
 
 def _agents(cast: list[Persona]) -> list[dict]:

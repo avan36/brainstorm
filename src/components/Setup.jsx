@@ -19,6 +19,7 @@ export default function Setup({ topic, setTopic, panellists, setPanellists, mode
         <select value={mode} onChange={event => setMode(event.target.value)}>
           <option value="grounded">Grounded colleagues</option>
           <option value="wild">Eccentric outsiders</option>
+          <option value="politics">Office politics (slower)</option>
         </select>
       </label>
       <label>Depth

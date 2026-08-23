@@ -17,6 +17,7 @@ import random
 from pydantic import BaseModel, Field
 
 from .llm import FAST_MODEL, complete_json
+from .politics import FACTIONAL, POLITICS, POLITICS_SYSTEM
 
 # How the agent actually generates ideas. Dealt without replacement. Keep the
 # pool evenly split between analytical and imaginative/intuitive approaches so
@@ -96,7 +97,10 @@ NEUTRAL_TEMPERAMENTS = [
     if voice not in POSITIVE_TEMPERAMENTS and voice != SKEPTICAL_TEMPERAMENT
 ]
 
-MODES = {"wild": VOICE, "grounded": TEMPERAMENT}
+# mode -> the voice pool it deals from. Politics keeps its pool, its persona
+# prompt, and its meeting rules together in mitral/politics.py; from here it is
+# just a third mode.
+MODES = {"wild": VOICE, "grounded": TEMPERAMENT, POLITICS: FACTIONAL}
 
 
 class Traits(BaseModel):
@@ -234,7 +238,9 @@ bio is 2-3 sentences, the rest are one sentence each."""
 
 
 def _system(mode: str) -> str:
-    return SYSTEM if mode == "wild" else GROUNDED_SYSTEM
+    if mode == "wild":
+        return SYSTEM
+    return POLITICS_SYSTEM if mode == POLITICS else GROUNDED_SYSTEM
 
 
 def _prompt(t: Traits, topic: str, existing: list[Persona]) -> str:
