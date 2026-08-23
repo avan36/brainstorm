@@ -13,6 +13,7 @@ don't collapse into the same three ideas. Two things make that work:
 import argparse
 import json
 import random
+import re
 
 from pydantic import BaseModel, Field
 
@@ -280,6 +281,23 @@ def _prompt(t: Traits, topic: str, existing: list[Persona]) -> str:
     return "\n".join(lines)
 
 
+# "Okay, hear me out —" is the opener the model reaches for whatever the prompt
+# says, and eight panellists all clearing their throats the same way reads as
+# one voice. Cut it after the fact: the line should start at the idea.
+_PREAMBLE = re.compile(
+    r"^\W*(?:ok(?:ay)?|alright|right|so|now|look|listen)?[\s,]*hear me out[\s,.:;!?\u2014-]*",
+    re.IGNORECASE,
+)
+
+
+def no_preamble(text: str) -> str:
+    """Drop a throat-clearing opener, keeping the sentence that follows it."""
+    cut = _PREAMBLE.sub("", text.strip(), count=1)
+    if not cut:
+        return text
+    return cut[0].upper() + cut[1:]
+
+
 def _normalise(text: str) -> str:
     return " ".join("".join(c for c in text.lower() if c.isalnum() or c.isspace()).split())
 
@@ -314,6 +332,8 @@ def _write_persona(
             prompt += "\n\nThe lens field is required and must be a specific free-text perspective."
             seed = None
             continue
+        if isinstance(data.get("opening_move"), str):  # let Pydantic catch a missing one
+            data["opening_move"] = no_preamble(data["opening_move"])
         person = Persona(**data, traits=traits.model_copy(update={"lens": lens}))
         clash = _collides(person, cast)
         if clash is None:
@@ -432,7 +452,9 @@ def one_take(
     p: Persona, topic: str, said: list[tuple[Persona, Pitch]], seed: int | None = None
 ) -> Pitch:
     """A single opening idea, told what's already been said so it doesn't repeat it."""
-    return Pitch(**complete_json(PITCH_SYSTEM, _pitch_prompt(p, topic, said), seed=seed))
+    pitch = Pitch(**complete_json(PITCH_SYSTEM, _pitch_prompt(p, topic, said), seed=seed))
+    pitch.pitch = no_preamble(pitch.pitch)
+    return pitch
 
 
 def first_takes(cast: list[Persona], topic: str, seed: int | None = None) -> list[Pitch]:
@@ -528,7 +550,7 @@ def reply(p: Persona, topic: str, message: str, seed: int | None = None) -> str:
         f"They said: {message}",
     ])
     data = complete_json(REPLY_SYSTEM, prompt, seed=seed)
-    return str(data["text"])
+    return no_preamble(str(data["text"]))
 
 
 def main() -> None:

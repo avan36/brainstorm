@@ -107,7 +107,7 @@ class MockDriver:
             if not me["proposed"] and (zeroth_turn or self.rng.random() < 0.8):
                 me["proposed"] = True
                 title, body = self._idea(persona)
-                return {"speak": f"Hear me out — through the lens of {t.lens}: {body}",
+                return {"speak": f"Through the lens of {t.lens}: {body}",
                         "actions": [{"tool": "propose", "title": title, "body": body}]}
 
             if persona.name == self.founder and not self.split_started and len(proposals) >= 2:
