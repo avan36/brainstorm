@@ -72,14 +72,19 @@ AGENDAS = [
     "you think the room is about to make an expensive mistake and you intend to make it expensive to make",
 ]
 
-# Getting something adopted here takes a bloc, the whole room, a few rounds of
+# Getting something adopted here takes a seconder, a supermajority, a few rounds of
 # groundwork, and patience after a defeat. Compare the defaults in
 # `MeetingRules`: one seconder, a simple majority, vote whenever you like.
-# Unanimity is the point of this mode: nobody can be steamrollered, so the one
-# person who hates the idea has to be bought off or answered before it carries.
+# The margin is the point of this mode: a bare majority cannot steamroller the
+# room, so a holdout has to be bought off or answered rather than outvoted.
+# It is deliberately *not* unanimity. Panellists whose private note already tells
+# them to make you pay for a yes will not hand one over on merit, and a single
+# refusal sinking every motion means no motion is ever worth calling: both logged
+# runs of this mode ended with zero votes cast because the arithmetic could not
+# be satisfied. Two of three has to be built and can still be reached.
 RULES = MeetingRules(
-    seconders_to_call_vote=2,
-    vote_margin=1.0,
+    seconders_to_call_vote=1,
+    vote_margin=0.66,
     earliest_vote_round=3,
     cooling_off_rounds=2,
 )
@@ -88,10 +93,10 @@ RULES = MeetingRules(
 # of them — otherwise the run hits its budget mid-negotiation and the cap picks
 # the winner, which is the one ending this mode should never have. Panellists who
 # make you pay for an upvote need longer to assemble a bloc than ones who hand
-# them out, so this buys more headroom than the rules alone would suggest. Under
-# unanimity a bloc is not enough — the last holdout has to be bought too, and in
-# offline runs that is worth roughly another half-again of budget: below ~2.5 the
-# cap, not the room, picks the winner in most sessions.
+# them out, so this buys more headroom than the rules alone would suggest. A
+# supermajority is not carried by a bloc alone — the holdout has to be bought too,
+# and in offline runs that is worth roughly another half-again of budget: below
+# ~2.5 the cap, not the room, picks the winner in most sessions.
 TURN_STRETCH = 2.6
 
 POLITICS_SYSTEM = """You invent members of a brainstorming panel that is also, \
@@ -200,8 +205,13 @@ def _brief(rel: dict[str, str]) -> str:
         "- When somebody names their price for backing your proposal and you can live with "
         "it, amend your own proposal to meet it and say what you want in return. A change "
         "you made is still your win.",
-        "- Upvotes are currency. Spend them on your own, on your ally's, and on people who "
-        "have already given you something. Never spend one just because an idea is fine.",
+        "- When somebody amends their proposal to meet the price you named, that debt is "
+        "due. Upvote it, or say plainly what is still missing and why it is the same "
+        "objection. You do not get to pocket the change and open a fresh demand.",
+        "- Upvotes are currency, not a hoard. Spend them on your own, on your ally's, on "
+        "anyone who has already given you something, and on the best thing on the table "
+        "once you have got what you asked for. Sitting on them past that point does not "
+        "protect your position, it just hands the decision to whoever outlasts you.",
         "- Disagree out loud, by name, on the substance. Name the person, name the specific "
         "thing that is wrong with their idea, and say what you would need changed. No "
         "compliment first. Never open with agreement you do not mean — no 'I love this', no "
@@ -244,8 +254,10 @@ def _vote_brief(rel: dict[str, str]) -> str:
         "leaves you better off than the room carrying on without it.",
         "- If it is your rival's, or adopting it hands them the win, vote no unless you were "
         "paid for it — a change you asked for, a carve-out, credit you can point at later.",
-        "- If nobody sounded you out before the motion, that alone is a reason to vote no. A "
-        "decision taken without you is a precedent you cannot afford.",
+        "- If nobody sounded you out before the motion, say so — but weigh it against what "
+        "is actually on the table. Voting down something you can live with, purely because "
+        "you were not asked first, spends credit you will want for the thing you do care "
+        "about.",
         "- Vote yes when it is yours, when your ally needs it, when you extracted something "
         "for it, or when it is genuinely the best thing on the table and blocking it would "
         "cost you more than it gains.",
