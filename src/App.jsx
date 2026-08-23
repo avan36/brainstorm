@@ -1,10 +1,10 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Setup from './components/Setup';
 import Stage from './components/Stage';
 import { IdeaBoard, Transcript } from './components/Panels';
 import Verdict from './components/Verdict';
 import { streamMeeting, replyAs, stopMeeting } from './api';
-import { decorateAgents } from './data';
+import { decorateAgents, resetOddments } from './data';
 import { randomTopic } from './topics';
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -13,10 +13,28 @@ const id = () => crypto.randomUUID();
 // Playback pacing per event kind (ms). The backend returns the whole meeting
 // at once; the theater is entirely client-side.
 const DELAYS = {
-  spoke: 1400, proposed: 1300, upvoted: 550, invited: 750, joined: 850,
-  returned: 700, vote_called: 950, vote_passed: 1100, vote_failed: 950,
+  spoke: 1400, proposed: 1300, upvoted: 550, invited: 750, joined: 1500,
+  returned: 1400, vote_called: 950, vote_passed: 1100, vote_failed: 950,
   done: 500, kicked: 900, room_closed: 850, session_closed: 900,
 };
+
+// A room change is a walk, not a teleport: the mover crosses the stage on foot
+// and only lands in the new room's cast when they reach its door. The door
+// stays open a moment longer so you see it shut behind them.
+const WALK_MS = 1150;
+const DOOR_LINGER = 320;
+
+// How far the network is allowed to run ahead of the stage before the reader
+// waits. Playing back live means what you are watching stays roughly where the
+// panel actually is, instead of the stage lagging minutes behind a fast stream.
+const QUEUE_DEPTH = 6;
+
+const STILL = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// How long a slipped note stays in flight before it is cleared. Comfortably
+// longer than the 750ms `invited` beat, so the throw finishes even if the next
+// event has already landed.
+const NOTE_FLIGHT = 1100;
 
 const roomLabel = room => room === 'plenary' ? 'PLENARY' : room.replace('room-', 'ROOM ').toUpperCase();
 
@@ -24,13 +42,21 @@ export default function App() {
   const [topic, setTopic] = useState(() => randomTopic());
   const [panellists, setPanellists] = useState(4);
   const [mode, setMode] = useState('grounded');
-  const [depth, setDepth] = useState('fast');
+  const [depth, setDepth] = useState('deep');
   const [crew, setCrew] = useState([]);
   const [phase, setPhase] = useState('setup'); // setup | casting | running
   const [entries, setEntries] = useState([]);
   const [ideas, setIdeas] = useState([]);
-  const [speaker, setSpeaker] = useState(null);
-  const [bubble, setBubble] = useState(null);
+  // Speaker and bubble are per room, not per stage: rooms run at the same time,
+  // so two people can be mid-sentence in different rooms and both must show.
+  const [speakers, setSpeakers] = useState({});
+  const [bubbles, setBubbles] = useState({});
+  // Panellists currently walking from one room to another.
+  const [moves, setMoves] = useState([]);
+  // A note in flight between two panellists: set when someone slips an
+  // invitation, measured once by the stage, then cleared on a timer.
+  const [note, setNote] = useState(null);
+  const [stageFull, setStageFull] = useState(false);
   const [winner, setWinner] = useState(null);
   // The decision trail: the handful of events that actually moved the outcome,
   // kept apart from the chat log so the verdict modal reads as a summary.
@@ -56,20 +82,39 @@ export default function App() {
   const cancelled = useRef(false);
   const request = useRef(null);
   const streamId = useRef(null);
+  const noteTimer = useRef(null);
+  const moveTimers = useRef([]);
+  // One playback queue per room, each drained by its own loop — see enqueue().
+  const queues = useRef({});
+  const pumps = useRef({});
+  // Bumped on every run so a loop left over from the last one stops for good.
+  const run = useRef(0);
+  // agent id → the room they are in *as far as playback is concerned*, updated
+  // the moment they set off rather than when they arrive, so the duplicate
+  // `joined` event every other mover in the batch carries doesn't restart the walk.
+  const rooms = useRef({});
   // pid → title, so the decision trail can name proposals the way people do
   // rather than echoing "p3" at the reader.
   const titles = useRef({});
   const titleOf = pid => titles.current[pid] ? `“${titles.current[pid]}”` : pid;
-  const addEntry = entry => setEntries(current => [...current, { id: id(), ...entry }]);
+  // `at` is what lets the chat tell a line that just arrived from the backlog
+  // you scrolled into — see FRESH_MS in Panels.jsx.
+  const addEntry = entry => setEntries(current => [...current, { id: id(), at: performance.now(), ...entry }]);
   const addStep = step => setMilestones(current => [...current, { id: id(), ...step }]);
 
   async function start(refinement = '', existingCast = null) {
     const cleanTopic = topic.trim() || 'a delightful new community space';
     setTopic(cleanTopic); setPhase('running'); setError('');
-    setWinner(null); setIdeas([]); setEntries([]); setCrew([]); setSpeaker(null); setBubble(null);
+    setWinner(null); setIdeas([]); setEntries([]); setCrew([]); setSpeakers({}); setBubbles({});
     setMilestones([]); setVerdictOpen(false); setClosed(false); setStopped(false);
     setMessage(''); setConnectionStatus('offline'); setFocusRoom(null);
+    window.clearTimeout(noteTimer.current); setNote(null);
+    clearMoves();
+    resetOddments();
+    queues.current = {}; pumps.current = {};
+    const token = ++run.current;
     cancelled.current = false;
+    rooms.current = {};
     streamId.current = null;
     titles.current = {};
     request.current?.abort();
@@ -89,14 +134,15 @@ export default function App() {
         agent: update => {
           const agent = decorateAgents([update.agent])[0];
           byName[agent.name] = agent;
+          rooms.current[agent.id] = agent.room;
           session.current.agents.push(update.agent);
           setCrew(current => [...current, agent]);
           addEntry({ type: 'system', text: `✦ ${agent.name} joins the panel — ${agent.role}.` });
         },
         event: async update => {
           if (cancelled.current) return;
-          applyEvent(update.event, byName);
-          await wait(DELAYS[update.event.kind] ?? 500);
+          enqueue(update.event, byName, token);
+          while (!cancelled.current && token === run.current && queued() > QUEUE_DEPTH) await wait(120);
         },
       }, request.current.signal);
     } catch (exception) {
@@ -105,9 +151,56 @@ export default function App() {
       return;
     }
     if (cancelled.current) return;
+    // The stream is done; the rooms on stage may still have lines to play out.
+    await Promise.all(Object.values(pumps.current));
+    if (cancelled.current) return;
 
     session.current = data;
-    setSpeaker(null); setBubble(null);
+  }
+
+  const queued = () => Object.values(queues.current).reduce((total, room) => total + room.length, 0);
+
+  // Rooms genuinely run at the same time — the orchestrator gives each one a
+  // turn per round — so they play back at the same time too: one loop per room,
+  // each pacing itself. A single queue made room-b wait out room-a's beat even
+  // though neither room could hear the other.
+  function enqueue(event, byName, token) {
+    (queues.current[event.room] ||= []).push(event);
+    pumps.current[event.room] ||= pump(event.room, byName, token);
+  }
+
+  async function pump(room, byName, token) {
+    while (queues.current[room]?.length && !cancelled.current && token === run.current) {
+      const event = queues.current[room].shift();
+      // A turn whose only move is a vote still comes with a line — "that one
+      // holds up, P3 gets my vote" — which the ▲ entry already says. Drop it
+      // so the chat carries argument and the vote reads as bookkeeping.
+      const next = queues.current[room][0];
+      if (event.kind === 'spoke' && next?.kind === 'upvoted' && next.agent === event.agent) continue;
+      applyEvent(event, byName);
+      await wait(DELAYS[event.kind] ?? 500);
+    }
+    delete pumps.current[room];
+  }
+
+  // Walk `movers` across the stage and into `room`. They only join that room's
+  // cast when they get there; until then their old seat is held empty.
+  function walkTo(movers, room) {
+    const moving = new Set(movers.map(agent => agent.id));
+    const arrive = () => setCrew(current => current.map(agent => moving.has(agent.id) ? { ...agent, room } : agent));
+    if (STILL) { arrive(); return; }
+    const move = { id: id(), room, agents: movers };
+    setMoves(current => [...current, move]);
+    moveTimers.current.push(
+      window.setTimeout(arrive, WALK_MS),
+      window.setTimeout(() => setMoves(current => current.filter(other => other.id !== move.id)), WALK_MS + DOOR_LINGER),
+    );
+  }
+
+  function clearMoves() {
+    moveTimers.current.forEach(window.clearTimeout);
+    moveTimers.current = [];
+    setMoves([]);
   }
 
   function refine(feedback) {
@@ -135,8 +228,8 @@ export default function App() {
     const data = event.data || {};
     switch (event.kind) {
       case 'spoke':
-        setSpeaker(agent?.id ?? null);
-        setBubble(agent ? { agent: agent.id, text: data.text, type: 'speech' } : null);
+        setSpeakers(current => ({ ...current, [event.room]: agent?.id ?? null }));
+        setBubbles(current => ({ ...current, [event.room]: agent ? { agent: agent.id, text: data.text, type: 'speech' } : null }));
         addEntry({ who: event.agent, text: data.text, ...at, color: agent?.color });
         break;
       case 'proposed':
@@ -152,17 +245,22 @@ export default function App() {
         }
         break;
       case 'upvoted':
-        setBubble(agent ? { agent: agent.id, text: `▲ ${data.proposal_id}`, type: 'vote' } : null);
+        setBubbles(current => ({ ...current, [event.room]: agent ? { agent: agent.id, text: `▲ ${data.proposal_id}`, type: 'vote' } : null }));
         setIdeas(current => current.map(idea => idea.pid === data.proposal_id
           ? { ...idea, votes: idea.votes + 1, voters: [...(idea.voters || []), event.agent] }
           : idea));
         addEntry({ type: 'action', text: `▲ ${event.agent} upvotes ${data.proposal_id}`, ...at });
         break;
       case 'joined':
-      case 'returned':
-        if (agent) {
-          const movers = new Set(data.group || [event.agent]);
-          setCrew(current => current.map(a => movers.has(a.name) ? { ...a, room: event.room } : a));
+      case 'returned': {
+        // Everyone in a batch gets their own copy of the event carrying the
+        // same group, so only move the people who aren't there (or on their way).
+        const movers = (data.group || [event.agent])
+          .map(name => byName[name])
+          .filter(mover => mover && rooms.current[mover.id] !== event.room);
+        if (movers.length) {
+          for (const mover of movers) rooms.current[mover.id] = event.room;
+          walkTo(movers, event.room);
         }
         addEntry({ type: 'action', text: `🚪 ${event.agent} ${event.kind === 'joined' ? 'heads to' : 'returns to'} ${room}`, ...at });
         if (event.kind === 'joined' && event.room !== 'plenary') {
@@ -174,9 +272,19 @@ export default function App() {
           }
         }
         break;
-      case 'invited':
+      }
+      case 'invited': {
         addEntry({ type: 'action', text: `✉️ ${event.agent} slips an invitation to ${data.target} — “meet me in ${roomLabel(data.room)}”`, ...at });
+        // Only animate when both ends are on stage; a note from or to somebody
+        // we can't place would have to fly in from nowhere.
+        const target = byName[data.target];
+        if (agent && target) {
+          window.clearTimeout(noteTimer.current);
+          setNote({ id: id(), from: agent.id, to: target.id });
+          noteTimer.current = window.setTimeout(() => setNote(null), NOTE_FLIGHT);
+        }
         break;
+      }
       case 'vote_called':
         addEntry({ type: 'system', text: `🗳 ${event.agent} calls a vote on ${data.proposal_id} in ${room}.`, ...at });
         addStep({ kind: 'vote', mark: '🗳', text: `${event.agent} calls a vote on ${titleOf(data.proposal_id)}.`, room });
@@ -203,8 +311,8 @@ export default function App() {
         if (data.answer) setWinner(data.answer);
         addEntry({ type: 'system', text: data.answer ? `🏛 The session closes — ${data.answer} is the panel's answer.` : '🏛 The session closes without an agreed answer.', ...at });
         addStep({ kind: 'closed', mark: '🏛', text: data.answer ? 'The plenary closes and the answer stands.' : 'The plenary closes with nothing carried.' });
-        setSpeaker(null);
-        setBubble(null);
+        setSpeakers({});
+        setBubbles({});
         setClosed(true);
         setVerdictOpen(true);
         break;
@@ -275,18 +383,25 @@ export default function App() {
     const at = { room: roomLabel(responder.room), roomId: responder.room };
     addEntry({ who: 'You', text, type: 'user', ...at });
     setMessage('');
-    setSpeaker(responder.id);
-    setBubble({ agent: responder.id, text: '…', type: 'speech' });
+    setSpeakers(current => ({ ...current, [responder.room]: responder.id }));
+    setBubbles(current => ({ ...current, [responder.room]: { agent: responder.id, text: '…', type: 'speech' } }));
     try {
       const { text: answer } = await replyAs(topic, responder.persona, text.replace(/^@\w+\s*/, ''));
-      setBubble({ agent: responder.id, text: answer, type: 'speech' });
+      setBubbles(current => ({ ...current, [responder.room]: { agent: responder.id, text: answer, type: 'speech' } }));
       addEntry({ who: responder.name, text: answer, ...at, color: responder.color });
     } catch (exception) {
       addEntry({ type: 'system', text: `⚠️ ${responder.name} couldn't answer: ${exception.message}`, ...at });
     } finally {
-      setSpeaker(null);
+      setSpeakers(current => ({ ...current, [responder.room]: null }));
     }
   }
+
+  useEffect(() => {
+    if (!stageFull) return undefined;
+    const escape = event => { if (event.key === 'Escape') setStageFull(false); };
+    window.addEventListener('keydown', escape);
+    return () => window.removeEventListener('keydown', escape);
+  }, [stageFull]);
 
   // Casting notices have no room; they belong to the meeting, not to a room.
   const visibleEntries = focusRoom ? entries.filter(entry => entry.roomId === focusRoom) : entries;
@@ -346,18 +461,20 @@ export default function App() {
     setStopped(true);
     setConnectionStatus('offline');
     cancelled.current = true;
+    run.current += 1;
     if (streamId.current) stopMeeting(streamId.current).catch(() => {});
     request.current?.abort();
-    setSpeaker(null); setBubble(null);
+    setSpeakers({}); setBubbles({}); setNote(null); clearMoves();
     addEntry({ type: 'system', text: '⏹ Session stopped. The panel is done and no further AI calls will be made.' });
   }
 
   function leave() {
-    cancelled.current = true; request.current?.abort(); session.current = null;
+    cancelled.current = true; run.current += 1; request.current?.abort(); session.current = null;
     // Walking away has to stop the spend too, not just the playback.
     if (streamId.current) stopMeeting(streamId.current).catch(() => {});
     streamId.current = null;
-    setTopic(current => randomTopic(current)); setPhase('setup'); setSpeaker(null); setBubble(null);
+    window.clearTimeout(noteTimer.current); setNote(null); setStageFull(false); clearMoves();
+    setTopic(current => randomTopic(current)); setPhase('setup'); setSpeakers({}); setBubbles({});
   }
 
   return <>
@@ -369,8 +486,8 @@ export default function App() {
       {phase === 'setup' && <Setup {...{ topic, setTopic, panellists, setPanellists, mode, setMode, depth, setDepth, start, error }} />}
       {phase === 'running' && <main className="session">
         <div className="topic-chip"><small>TOPIC</small>{topic}<span className={`api-state ${connectionStatus === 'online' && !stopped ? 'connected' : ''}`}>{stopped ? 'offline' : connectionStatus}</span></div>
-        <div ref={workspace} className={`workspace ${chatExpanded ? 'chat-expanded' : ''}`} style={{ '--chat-width': `${chatWidth}px` }}>
-          <Stage crew={crew} activeSpeaker={speaker} bubble={bubble} focusRoom={focusRoom} onFocusRoom={setFocusRoom} />
+        <div ref={workspace} className={`workspace ${chatExpanded ? 'chat-expanded' : ''} ${stageFull ? 'fullscreen' : ''}`} style={{ '--chat-width': `${chatWidth}px` }}>
+          <Stage crew={crew} speakers={speakers} bubbles={bubbles} moves={moves} focusRoom={focusRoom} onFocusRoom={setFocusRoom} note={note} fullscreen={stageFull} onToggleFullscreen={() => { setChatExpanded(false); setStageFull(current => !current); }} />
           <div className="chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" tabIndex="0" onPointerDown={resizeChat} onKeyDown={resizeChatWithKeyboard} />
           <Transcript entries={visibleEntries} onCopy={() => copyTranscript(visibleEntries)} copied={copied} focusRoom={focusRoom} focusLabel={focusRoom && roomLabel(focusRoom)} onClearFocus={() => setFocusRoom(null)} expanded={chatExpanded} onToggleExpanded={() => setChatExpanded(current => !current)} />
         </div>

@@ -75,7 +75,7 @@ class MeetingRequest(BaseModel):
     engine: Literal["auto", "mock", "llm"] = "auto"
     plenary_only: bool = False
     # fast = small model, short turn budget. deep = large model, longer budget.
-    depth: Literal["fast", "deep"] = "fast"
+    depth: Literal["fast", "deep"] = "deep"
     cast: list[dict] | None = None
 
 

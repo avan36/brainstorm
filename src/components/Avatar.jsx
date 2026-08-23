@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { drawSprite } from '../sprites';
 import Markdown from './Markdown';
 
-export default function Avatar({ agent, compact = false, speaking = false, bubble = null }) {
+export default function Avatar({ agent, compact = false, speaking = false, bubble = null, thought = null, away = false }) {
   const canvas = useRef(null);
 
   useEffect(() => {
@@ -25,8 +25,10 @@ export default function Avatar({ agent, compact = false, speaking = false, bubbl
   }, [agent.sprite, speaking]);
 
   return (
-    <div className={`avatar ${compact ? 'compact' : ''} ${speaking ? 'speaking' : ''}`} style={{ '--agent': agent.color }}>
+    <div className={`avatar ${compact ? 'compact' : ''} ${speaking ? 'speaking' : ''} ${away ? 'away' : ''}`} data-agent={agent.id} style={{ '--agent': agent.color }}>
       {bubble && <div className={`speech-bubble ${bubble.type}`} role="status"><Markdown text={bubble.text} /></div>}
+      {/* Only when they have nothing to say — a real line always wins the space. */}
+      {!bubble && thought && <div className="speech-bubble thought" role="status">{thought}</div>}
       <div className="sprite-wrap"><canvas ref={canvas} className="pixel-person" width="12" height="16" aria-hidden="true" /></div>
       <strong>{agent.name}</strong>
       <small>{agent.role}</small>
