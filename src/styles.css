@@ -95,7 +95,11 @@ input:focus { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft);
 .room.focused { border-style:solid; border-color:#9d85f2; background:#9d85f21f; box-shadow:0 0 0 1px #9d85f255; opacity:1; }
 .room.dimmed { opacity:.35; }
 .room h3 { flex:0 0 auto; position:relative; z-index:1; margin:0 0 10px; font:700 .6rem Silkscreen; color:#a79fc4; text-transform:uppercase; letter-spacing:.08em; }
-.room-cast { position:relative; z-index:1; flex:1 1 auto; display:flex; flex-wrap:wrap; gap:8px 22px; justify-content:center; align-items:flex-end; padding:38px 0 4px; }
+/* The bottom padding is the doorway strip: the cast stands clear of it, because
+   a name and bio hanging that low drew straight over the door behind them. In a
+   breakout room the door is on the left instead, hence the side padding too. */
+.room-cast { position:relative; z-index:1; flex:1 1 auto; display:flex; flex-wrap:wrap; gap:8px 22px; justify-content:center; align-items:flex-end; padding:38px 0 56px; }
+.room:not(.plenary) .room-cast { padding-left:34px; }
 .room:not(.plenary) .avatar { width:64px; }
 .room:not(.plenary) .sprite-wrap { width:52px; height:62px; }
 .room:not(.plenary) .pixel-person { width:42px; height:56px; }
