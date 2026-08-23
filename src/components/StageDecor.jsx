@@ -93,30 +93,33 @@ const Hall = () => <svg className="room-scene" viewBox="0 0 360 90" preserveAspe
 </svg>;
 
 const Boardwalk = () => <svg className="room-scene" viewBox="0 0 120 60" preserveAspectRatio="xMidYMax slice" shapeRendering="crispEdges">
-  <rect width="120" height="26" fill="#3a2e63" />
-  <rect y="18" width="120" height="8" fill="#5c4382" />
-  <circle cx="97" cy="22" r="6" fill="#ffb56b" />
+  <rect width="120" height="12" fill="#3a2e63" />
+  <rect y="6" width="120" height="6" fill="#5c4382" />
+  <circle cx="97" cy="10" r="5" fill="#ffb56b" />
   {/* the sea, and three rows of chop catching the last of the light */}
-  <rect y="26" width="120" height="12" fill="#255a70" />
-  <path d="M0 26h120v1H0z" fill="#7fc3d6" />
-  {[30, 33, 36].map((y, row) => repeat(8, 15, row * 5).map(x =>
+  <rect y="12" width="120" height="8" fill="#255a70" />
+  <path d="M0 12h120v1H0z" fill="#7fc3d6" />
+  {[14, 16, 18].map((y, row) => repeat(8, 15, row * 5).map(x =>
     <rect key={`${y}-${x}`} x={x} y={y} width="6" height="1" fill="#3f8ba3" />))}
   {/* railing at the water's edge */}
-  {repeat(6, 24, 6).map(x => <rect key={x} x={x} y="20" width="2" height="18" fill="#8a6647" />)}
-  <rect y="22" width="120" height="2" fill="#8a6647" />
-  <rect y="30" width="120" height="2" fill="#8a6647" />
+  {repeat(6, 24, 6).map(x => <rect key={x} x={x} y="6" width="2" height="14" fill="#8a6647" />)}
+  <rect y="8" width="120" height="2" fill="#8a6647" />
+  <rect y="14" width="120" height="2" fill="#8a6647" />
   {/* a gull, because there is always a gull */}
-  <path d="M70 9l4 3 4-3M84 5l3 2 3-2" stroke="#e9e2ff" strokeWidth="1.2" fill="none" />
-  {/* plank deck */}
-  <rect y="38" width="120" height="22" fill="#6f5138" />
-  <rect y="38" width="120" height="2" fill="#8a6647" />
-  {repeat(13, 10).map(x => <rect key={x} x={x} y="40" width="1" height="20" fill="#543d2a" />)}
+  <path d="M70 3l4 3 4-3M84 1l3 2 3-2" stroke="#e9e2ff" strokeWidth="1.2" fill="none" />
+  {/* Plank deck. It takes the lower two thirds because a sprite stands a fixed
+      distance up from the room's bottom edge — its name and role sit below it —
+      while the scene scales with the room: a shallower deck leaves the cast
+      standing on the railing, out over the water. */}
+  <rect y="20" width="120" height="40" fill="#6f5138" />
+  <rect y="20" width="120" height="2" fill="#8a6647" />
+  {repeat(13, 10).map(x => <rect key={x} x={x} y="22" width="1" height="38" fill="#543d2a" />)}
   {/* the bench they sit on to talk it out */}
-  <rect x="30" y="40" width="60" height="3" fill="#9c7551" />
-  <rect x="30" y="45" width="60" height="3" fill="#9c7551" />
-  <rect x="28" y="49" width="64" height="4" fill="#b08a63" />
-  <rect x="32" y="53" width="4" height="7" fill="#7a5a3c" />
-  <rect x="84" y="53" width="4" height="7" fill="#7a5a3c" />
+  <rect x="30" y="30" width="60" height="3" fill="#9c7551" />
+  <rect x="30" y="35" width="60" height="3" fill="#9c7551" />
+  <rect x="28" y="39" width="64" height="4" fill="#b08a63" />
+  <rect x="32" y="43" width="4" height="7" fill="#7a5a3c" />
+  <rect x="84" y="43" width="4" height="7" fill="#7a5a3c" />
 </svg>;
 
 const Fireside = () => <svg className="room-scene" viewBox="0 0 120 60" preserveAspectRatio="xMidYMax slice" shapeRendering="crispEdges">
