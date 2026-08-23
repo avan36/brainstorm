@@ -214,12 +214,12 @@ class DefectionTests(unittest.TestCase):
             "total_turn_cap": 90, "room_turn_cap": 20,
         })["vote_fn"]
 
-    def test_half_of_a_rivals_promised_yeses_break(self):
+    def test_a_third_of_a_rivals_promised_yeses_break(self):
         rel = relations(CAST, 1)
         vote, voter = self.votes(1), CAST[0]
         author = rel[voter.name]["rival"]
         yes = sum(vote(voter, self.motion(f"p{i}", author)) for i in range(200))
-        self.assertTrue(70 <= yes <= 130, yes)
+        self.assertTrue(105 <= yes <= 160, yes)
 
     def test_only_the_person_with_history_breaks(self):
         rel = relations(CAST, 1)
