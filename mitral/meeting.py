@@ -513,7 +513,7 @@ class Meeting:
             a.move_request = None
             a.room = target
             a.joined_round = self.round
-            a.spoken_in_room = 0
+            a.spoken_in_room = self._carried_turns(a)
             a.done = False
             a.invites = [i for i in a.invites if i["room"] != target]
         for a in accepted:
@@ -542,10 +542,21 @@ class Meeting:
         # straight away rather than sit out four rounds for it.
         return a.room == PLENARY or self.round - a.joined_round >= LOCK_IN_ROUNDS
 
+    @staticmethod
+    def _carried_turns(a: AgentState) -> int:
+        """How much of the floor someone keeps having had after they move.
+
+        A full reset made travel launder the dominance decay: agents that move
+        every round arrive fresh every round and the forceful one monologues
+        anyway. Half carries over, so a room change costs them some of the
+        weight they had spent, not all of it.
+        """
+        return a.spoken_in_room // 2
+
     def _move(self, a: AgentState, room: str, *, kind: str) -> None:
         a.room = room
         a.joined_round = self.round
-        a.spoken_in_room = 0
+        a.spoken_in_room = self._carried_turns(a)
         a.done = False
         a.invites = [i for i in a.invites if i["room"] != room]
         self._emit(room, kind, a.name, {})
@@ -578,7 +589,7 @@ class Meeting:
     def _check_termination(self) -> None:
         """Three independent stops; budget is what stops a runaway bill."""
         if self.turns >= self.total_turn_cap:
-            self._close_room(PLENARY, winner=self._top_proposal(PLENARY) or self._top_proposal(None))
+            self._close_room(PLENARY, winner=self._final_answer())
             return
         for room in ROOMS:
             occupants = self.occupants(room)
@@ -592,8 +603,26 @@ class Meeting:
                     return
 
     def _top_proposal(self, room: str | None) -> Proposal | None:
+        # Ties break towards the *newest* proposal. An unbacked room has usually
+        # spent its whole session finding out why the opening pitch was wrong;
+        # handing that pitch the win because it was pinned first rewards the one
+        # idea in the room that none of the discussion touched.
         pool = [p for p in self.proposals.values() if room is None or p.room == room]
-        return max(pool, key=lambda p: (len(p.votes), -int(p.id[1:])), default=None)
+        return max(pool, key=lambda p: (len(p.votes), int(p.id[1:])), default=None)
+
+    def _final_answer(self) -> Proposal | None:
+        """What the panel is left holding when the budget runs out.
+
+        Plenary is the default, because that is where the room as a whole could
+        see it. But a proposal that actually collected backing in a working room
+        beats an unbacked one that merely happened to be sitting in plenary when
+        the lights went out.
+        """
+        plenary = self._top_proposal(PLENARY)
+        overall = self._top_proposal(None)
+        if overall and (plenary is None or len(overall.votes) > len(plenary.votes)):
+            return overall
+        return plenary
 
     # ---------------------------------------------------------------- state
 
@@ -624,12 +653,26 @@ class Meeting:
         others = [a for a in self.agents.values() if a.room != agent.room]
         if others:
             lines.append("Elsewhere: " + ", ".join(f"{a.name} ({a.room})" for a in others) + ".")
+            lines.append(
+                "They cannot hear a word said in this room. Asking one of them for something "
+                "here does nothing — wait until you are in a room together, or act without it."
+            )
 
         on_table = [p for p in self.proposals.values() if p.room == agent.room]
         if on_table:
             lines.append("\nProposals on the table here:")
             for p in on_table:
                 lines.append(f'- {p.id} "{p.title}" by {p.author}, {len(p.votes)} votes: {p.body}')
+
+        # Panellists defer decisions to work they will do "later" — go and
+        # measure it, come back with numbers — and there is no later. Nothing
+        # on screen said the budget was running out, so the room spent it
+        # deciding how to spend it and the turn cap picked the winner.
+        lines.append(
+            f"\n{self.total_turn_cap - self.turns} turns left in this session. When they run "
+            "out the most-backed proposal is the panel's answer; the best backed here has "
+            f"{max((len(p.votes) for p in on_table), default=0)}."
+        )
 
         recent = visible[-30:]
         if recent:
@@ -746,7 +789,7 @@ Reply with a JSON object:
 Tools (each an object with a "tool" key):
 - {"tool": "propose", "title": "...", "body": "..."} — put a named proposal on this room's table. Write it so a busy person who has not read the conversation can understand it: a plain, specific title of 2-6 words and 2-3 natural sentences totaling at most 60 words. State the goal, the complete approach, why it is the best fit, and why the strongest alternatives are worse. Do not refer to the discussion, another proposal, or an unstated idea. No headings, bullets, markdown, throat-clearing, or corporate jargon.
 - {"tool": "amend", "proposal_id": "p1", "body": "..."} — rewrite your own proposal in full, same rules as propose. This is how a price gets paid: someone says what they need changed to back it, you change it, and the version on the table is the new one.
-- {"tool": "upvote", "proposal_id": "p1"} — cheap +1, no discussion cost.
+- {"tool": "upvote", "proposal_id": "p1"} — back a proposal, yours or anyone's. It costs you nothing and it is the only thing that separates the proposals at the end: an unbacked one cannot be put to a vote, and if the session runs out of turns the answer is whichever has the most.
 - {"tool": "join_room", "room_id": "room-a"} — move at the end of the round to work on an idea with whoever goes with you. Two people is a full room.
 - {"tool": "invite", "agent_id": "Name", "room_id": "room-a"} — queued for them; they see it on their next turn. It queues your own move to that room too, so one invite is all it takes to open one.
 - {"tool": "call_vote", "proposal_id": "p1"} — the room votes; a majority adopts it and closes the room.

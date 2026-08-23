@@ -27,16 +27,17 @@ class SlowerDecisionTests(unittest.TestCase):
         m._apply_action(builder, {"tool": "propose", "title": "Run the numbers", "body": "Model one shift."})
         return builder
 
-    def test_one_seconder_is_not_enough_to_call_a_vote(self):
+    def test_an_author_cannot_call_a_vote_on_their_own_say_so(self):
+        # The bloc is no longer the gate here — the margin is — but a proposal
+        # nobody else has touched still cannot be put to the room.
         m = meeting(RULES)
         m.round = RULES.earliest_vote_round
         builder = self.table(m)
-        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
 
         m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
 
         self.assertNotIn(PLENARY, m.pending_votes)
-        self.assertIn("needs 2 other panellists", builder.receipts[-1])
+        self.assertIn("upvote", builder.receipts[-1])
 
     def test_a_bloc_can_call_a_vote(self):
         m = meeting(RULES)
@@ -75,23 +76,30 @@ class SlowerDecisionTests(unittest.TestCase):
         self.assertNotIn(PLENARY, m.pending_votes)
         self.assertIn("cool off", builder.receipts[-1])
 
-    def test_a_simple_majority_no_longer_adopts(self):
-        # Two of the three entitled to vote said yes — the Builder authored it
-        # and so is not one of them. A majority under the ordinary rules, short
-        # of the whole room politics asks for.
-        four = [*CAST, persona("Chair")]
+    def four(self, vote_fn):
         m = Meeting(
-            "a night coffee shop", four,
-            turn_fn=lambda _p, _c: {}, vote_fn=lambda p, _q: p.name in ("Skeptic", "Operator"),
-            working_rooms=False, rules=RULES,
+            "a night coffee shop", [*CAST, persona("Chair")],
+            turn_fn=lambda _p, _c: {}, vote_fn=vote_fn, working_rooms=False, rules=RULES,
         )
         m.round = RULES.earliest_vote_round
         builder = self.table(m)
         m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
         m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
         m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
-
         m._resolve_votes()
+        return m
+
+    def test_a_lone_holdout_no_longer_sinks_it(self):
+        # Two of the three entitled to vote said yes — the Builder authored it
+        # and so is not one of them. Under the unanimity this mode used to ask
+        # for, the Chair alone killed it; two thirds is a bar a room can clear.
+        m = self.four(lambda p, _q: p.name in ("Skeptic", "Operator"))
+
+        self.assertIsNotNone(m.result)
+        self.assertEqual("p1", m.result.answer.id)
+
+    def test_one_backer_out_of_three_is_not_enough(self):
+        m = self.four(lambda p, _q: p.name == "Skeptic")
 
         self.assertIsNone(m.result)
         self.assertEqual("vote_failed", [e.kind for e in m.log][-1])
@@ -149,8 +157,8 @@ class ContainmentTests(unittest.TestCase):
         m = meeting(RULES)
         m.round = 1
         orders = m._standing_orders(PLENARY)
-        self.assertIn("2 upvotes", orders)
-        self.assertIn("every panellist in the room", orders)
+        self.assertIn("66%", orders)
+        self.assertIn("not a simple majority", orders)
         self.assertIn("before round 3", orders)
 
 

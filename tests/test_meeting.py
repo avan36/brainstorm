@@ -345,3 +345,70 @@ class SelfAttributionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FinalAnswerTests(unittest.TestCase):
+    """What the panel is left holding when the turn budget runs out."""
+
+    def meeting(self):
+        m = Meeting(
+            "a night coffee shop",
+            [persona("Builder"), persona("Skeptic"), persona("Operator")],
+            turn_fn=lambda _persona, _context: {},
+            vote_fn=lambda _persona, _question: True,
+            working_rooms=False,
+        )
+        for i, (author, title) in enumerate(
+            [("Builder", "First thought"), ("Skeptic", "What that missed"), ("Operator", "The version that survived")]
+        ):
+            m._apply_action(m.agents[author], {"tool": "propose", "title": title, "body": f"body {i}"})
+        return m
+
+    def test_unbacked_ties_go_to_the_newest_proposal(self):
+        m = self.meeting()
+
+        self.assertEqual("p3", m._final_answer().id)
+
+    def test_backing_still_beats_being_late(self):
+        m = self.meeting()
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+
+        self.assertEqual("p1", m._final_answer().id)
+
+    def test_a_backed_working_room_proposal_beats_an_unbacked_plenary_one(self):
+        # The old rule looked in plenary first and stopped there, so the one
+        # proposal anybody had actually backed lost to whatever happened to be
+        # sitting in plenary when the lights went out.
+        m = self.meeting()
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p2"})
+        m.proposals["p2"].room = "room-a"  # the room it was argued out in
+
+        self.assertEqual("p2", m._final_answer().id)
+
+    def test_the_cap_closes_the_session_on_that_answer(self):
+        m = self.meeting()
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p2"})
+        m.proposals["p2"].room = "room-a"  # the room it was argued out in
+        m.turns = m.total_turn_cap
+
+        m._check_termination()
+
+        self.assertEqual("p2", m.result.answer.id)
+
+
+class DominanceDecayTests(unittest.TestCase):
+    def test_moving_rooms_does_not_wipe_the_floor_they_have_had(self):
+        # A full reset let agents launder the decay by moving every round.
+        m = Meeting(
+            "a night coffee shop",
+            [persona("Builder"), persona("Skeptic")],
+            turn_fn=lambda _persona, _context: {},
+            vote_fn=lambda _persona, _question: True,
+        )
+        builder = m.agents["Builder"]
+        builder.spoken_in_room = 4
+
+        m._move(builder, "room-a", kind="joined")
+
+        self.assertEqual(2, builder.spoken_in_room)
+

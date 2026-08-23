@@ -82,9 +82,12 @@ the default, for real work), `wild` (VOICE — eccentric outsiders), and `politi
 ### Politics mode lives in one file
 
 `mitral/politics.py` is the whole of it: the voice pool, the persona prompt, the
-rivalry/ally/agenda dealt to each panellist, and a stiffer `MeetingRules` (two
-seconders, unanimity — one refusal sinks it — no adoption before round 3, a
-cooling-off after a defeat) so decisions have to be built rather than called for.
+rivalry/ally/agenda dealt to each panellist, and a stiffer `MeetingRules` (a
+two-thirds margin, no adoption before round 3, a cooling-off after a defeat) so
+decisions have to be built rather than called for. It is deliberately not
+unanimity: panellists already told to make you pay for a yes will not hand one
+over on merit, so a single refusal sinking every motion means no motion is worth
+calling and the turn cap picks the winner instead of the room.
 `_wrap_vote` puts the same history on the ballot: the motion text names the
 author, so a voter can tell whose win they are signing and votes accordingly.
 The note tells them to make the author pay for a yes, and `amend` is what makes
