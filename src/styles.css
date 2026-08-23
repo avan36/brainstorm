@@ -172,7 +172,7 @@ input:focus { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft);
 /* One panellist mid-walk, positioned in stage content coordinates by Stage.jsx
    and carried to the door by --dx/--dy. The duration tracks WALK_MS in App.jsx:
    whatever the stagger, everyone lands before their avatar reappears inside. */
-.walker { position:absolute; z-index:5; pointer-events:none; animation:walk-across calc(1150ms - var(--walk-delay)) linear var(--walk-delay) forwards; }
+.walker { position:absolute; z-index:5; pointer-events:none; animation:walk-across calc(700ms - var(--walk-delay)) linear var(--walk-delay) forwards; }
 .walker-body { display:block; }
 .walker-body.flip { transform:scaleX(-1); }
 .walker .pixel-person { display:block; width:44px; height:58px; animation:walk-bob .26s steps(2,end) infinite; }
