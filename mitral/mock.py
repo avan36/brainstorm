@@ -137,6 +137,15 @@ CONCESSIONS = [
     "Have it, {who}. I am short of a vote and you are short of a favour.",
 ]
 
+# What a concession actually reads like once it is written into the proposal
+# rather than only said out loud — see `_transact`.
+CLAUSES = [
+    "{who} runs the pilot and is named in it.",
+    "The fallback is written in, and {who} calls when it is used.",
+    "It carves {lens} out, at {who}'s asking.",
+    "{who}'s name is on the fix, on the record.",
+]
+
 PAYOFFS = [
     "That is what I asked for. {pid} has my vote — this once.",
     "You paid for it, {who}. {pid}, and we are square.",
@@ -261,6 +270,11 @@ class MockDriver:
     def _proposals(context: str) -> list[tuple[str, str, int]]:
         return [(pid, author, int(votes)) for pid, author, votes in
                 re.findall(r'- (p\d+) ".*?" by ([^,]+), (\d+) votes', context)]
+
+    @staticmethod
+    def _body(context: str, pid: str) -> str:
+        m = re.search(rf'- {pid} ".*?" by [^,]+, \d+ votes: (.+)', context)
+        return m.group(1).strip() if m else ""
 
     @staticmethod
     def _others(context: str) -> list[str]:
@@ -404,7 +418,7 @@ class MockDriver:
 
             if rel:
                 return self._transact(persona, me, rel, proposals, others, needed, room,
-                                      self._absent(context))
+                                      context, self._absent(context))
 
             fresh = [p for p in proposals if p[0] not in me["upvoted"] and p[1] != persona.name]
             if fresh and self.rng.random() < 0.6:
@@ -430,7 +444,7 @@ class MockDriver:
                                            needed, context, rel)
         if rel:
             return self._transact(persona, me, rel, proposals, others, needed, room,
-                                  self._absent(context))
+                                  context, self._absent(context))
         if proposals and proposals[-1][0] not in me["upvoted"]:
             return self._upvote(persona, me, proposals[-1][0],
                                 "Sharper than anything on the plenary table. Seconded.")
@@ -514,7 +528,7 @@ class MockDriver:
             self.demands[pid] = [d for d in self.demands[pid] if d != target]
         return {"speak": self._say(me, CONCESSIONS, who=target), "actions": []}
 
-    def _transact(self, persona, me, rel, proposals, others, needed, room, absent=()) -> dict:
+    def _transact(self, persona, me, rel, proposals, others, needed, room, context, absent=()) -> dict:
         """Politics mode's turn: an upvote is currency, and nobody spends one on
         an idea just because it is fine."""
         name = persona.name
@@ -538,7 +552,15 @@ class MockDriver:
             if payable:
                 self.owed.add((name, payable[0]))
                 self.demands[pid] = [d for d in self.demands.get(pid, []) if d != payable[0]]
-                return {"speak": self._say(me, CONCESSIONS, who=payable[0]), "actions": []}
+                speak = self._say(me, CONCESSIONS, who=payable[0])
+                # The concession goes into the proposal, not just into the air.
+                # A price paid only out loud is one nobody can be held to, and
+                # the demand comes straight back the next time it is counted.
+                body = self._body(context, pid)
+                clause = self.rng.choice(CLAUSES).format(who=payable[0], lens=lens)
+                actions = ([{"tool": "amend", "proposal_id": pid, "body": f"{body} {clause}"}]
+                           if body and clause not in body else [])
+                return {"speak": speak, "actions": actions}
 
         # Your ally's, which needs no price.
         for pid, author, _votes in self._live(proposals):

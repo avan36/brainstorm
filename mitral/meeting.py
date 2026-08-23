@@ -84,7 +84,7 @@ class Event(BaseModel):
     seq: int
     round: int
     room: str
-    kind: str  # spoke | proposed | upvoted | joined | returned | invited | vote_called | vote_passed | vote_failed | kicked | done | room_closed | session_closed
+    kind: str  # spoke | proposed | amended | upvoted | joined | returned | invited | vote_called | vote_passed | vote_failed | kicked | done | room_closed | session_closed
     agent: str | None = None
     data: dict[str, Any] = Field(default_factory=dict)
 
@@ -306,6 +306,27 @@ class Meeting:
             self._emit(room, "proposed", agent.name, {"proposal_id": pid, "title": title, "body": body})
             agent.receipts.append(f"proposal {pid} is on the table")
 
+        elif tool == "amend":
+            pid = action.get("proposal_id")
+            body = str(action.get("body", "")).strip()
+            prop = self.proposals.get(pid)
+            if prop is None or prop.room != room:
+                agent.receipts.append(f"amend ignored: no proposal {pid} in this room")
+            elif prop.author != agent.name:
+                agent.receipts.append(f"amend ignored: {pid} is {prop.author}'s — say what you need changed and let them change it")
+            elif not body:
+                agent.receipts.append("amend ignored: missing body")
+            else:
+                prop.body = body
+                # A changed proposal is worth reopening a settled room for.
+                for a in self.occupants(room):
+                    a.done = False
+                self._emit(room, "amended", agent.name, {"proposal_id": pid, "title": prop.title, "body": body})
+                # Backing already given stands. An amendment that cost the author
+                # their count is one nobody would ever make, and the change was
+                # asked for by this room in the first place.
+                agent.receipts.append(f"{pid} now reads as you amended it ({len(prop.votes)} still behind it)")
+
         elif tool == "upvote":
             pid = action.get("proposal_id")
             p = self.proposals.get(pid)
@@ -337,6 +358,12 @@ class Meeting:
                 agent.receipts.append("invite ignored: unknown agent or room")
             elif target.name == agent.name:
                 agent.receipts.append("invite ignored: that's you")
+            elif target.room == target_room:
+                agent.receipts.append(f"invite ignored: {target.name} is already in {target_room}")
+            elif any(i["from"] == agent.name and i["room"] == target_room for i in target.invites):
+                # They have your invitation and have not answered it. Sending it
+                # again spends a turn and tells them nothing they don't have.
+                agent.receipts.append(f"invite ignored: {target.name} already has your invitation to {target_room}")
             else:
                 # Queued for the target, never delivered mid-turn.
                 target.invites.append({"from": agent.name, "room": target_room, "round": self.round})
@@ -608,7 +635,7 @@ class Meeting:
         if recent:
             lines.append("\nWhat you have heard (most recent last):")
             for ev in recent:
-                lines.append(self._describe(ev))
+                lines.append(self._describe(ev, agent.name))
 
         if agent.receipts:
             lines.append("\nReceipts from your last turn:")
@@ -670,14 +697,21 @@ class Meeting:
         return "Standing orders here: " + "; ".join(notes) + "."
 
     @staticmethod
-    def _describe(ev: Event) -> str:
+    def _describe(ev: Event, me: str | None = None) -> str:
         d = ev.data
         match ev.kind:
             case "spoke":
-                return f'{ev.agent}: {d.get("text", "")}'
+                # Your own lines are marked as yours. Rendered as just another
+                # "Name: ..." in a wall of them, agents lose track of which one
+                # they are and start referring to themselves in the third person
+                # — writing about the panellist they are supposed to be.
+                who = "You" if ev.agent == me else ev.agent
+                return f'{who}: {d.get("text", "")}'
             case "proposed":
                 src = f" (carried from {d['carried_from']})" if d.get("carried_from") else ""
                 return f'[{ev.agent} proposed {d.get("proposal_id")}{src}: "{d.get("title")}"]'
+            case "amended":
+                return f'[{ev.agent} amended {d.get("proposal_id")}; the version above is the new one]'
             case "upvoted":
                 return f'[{ev.agent} upvoted {d.get("proposal_id")}]'
             case "vote_called":
@@ -711,6 +745,7 @@ Reply with a JSON object:
 
 Tools (each an object with a "tool" key):
 - {"tool": "propose", "title": "...", "body": "..."} — put a named proposal on this room's table. Write it so a busy person who has not read the conversation can understand it: a plain, specific title of 2-6 words and 2-3 natural sentences totaling at most 60 words. State the goal, the complete approach, why it is the best fit, and why the strongest alternatives are worse. Do not refer to the discussion, another proposal, or an unstated idea. No headings, bullets, markdown, throat-clearing, or corporate jargon.
+- {"tool": "amend", "proposal_id": "p1", "body": "..."} — rewrite your own proposal in full, same rules as propose. This is how a price gets paid: someone says what they need changed to back it, you change it, and the version on the table is the new one.
 - {"tool": "upvote", "proposal_id": "p1"} — cheap +1, no discussion cost.
 - {"tool": "join_room", "room_id": "room-a"} — move at the end of the round to work on an idea with whoever goes with you. Two people is a full room.
 - {"tool": "invite", "agent_id": "Name", "room_id": "room-a"} — queued for them; they see it on their next turn. It queues your own move to that room too, so one invite is all it takes to open one.
@@ -748,7 +783,10 @@ better than what the plenary had, then vote to carry it back. Propose only a \
 complete, independent approach \
 that is materially different from what is already on the table. An amendment, \
 contract clause, implementation detail, or rider belongs in speech as feedback on \
-the existing proposal, not as a new proposal. After examining a narrow detail, pull \
+the existing proposal — and in its author's amend — not as a new proposal. \
+Do not ask a question you have already asked: if what you wanted has not arrived \
+by the second time of asking, say what you will do without it and do that. \
+After examining a narrow detail, pull \
 back to the user's goal instead of drilling into ever smaller refinements. \
 Every turn must add a specific critique, tradeoff, test, or improvement rather \
 than paraphrasing or merely agreeing. Upvote what deserves it; call a vote when \
