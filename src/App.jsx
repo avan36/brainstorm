@@ -14,7 +14,7 @@ const id = () => crypto.randomUUID();
 // Playback pacing per event kind (ms). The backend returns the whole meeting
 // at once; the theater is entirely client-side.
 const DELAYS = {
-  spoke: 1400, proposed: 1300, upvoted: 550, invited: 750, joined: 1500,
+  spoke: 1400, proposed: 1300, amended: 1100, upvoted: 550, invited: 750, joined: 1500,
   returned: 1400, vote_called: 950, vote_passed: 1100, vote_failed: 950,
   done: 500, kicked: 900, room_closed: 850, session_closed: 900,
 };
@@ -257,6 +257,13 @@ export default function App() {
           addEntry({ type: 'action', text: `📝 ${event.agent} pins ${data.proposal_id}: “${data.title}”`, ...at });
           addStep({ kind: 'proposal', mark: '📝', text: `${event.agent} proposes “${data.title}”.`, room });
         }
+        break;
+      case 'amended':
+        // The board shows one live version of an idea, not its drafts: the
+        // author rewrote it to buy somebody's backing, and that is the one
+        // being voted on.
+        setIdeas(current => current.map(idea => idea.pid === data.proposal_id ? { ...idea, text: data.body } : idea));
+        addEntry({ type: 'action', text: `✏️ ${event.agent} rewrites ${data.proposal_id}: “${data.title}”`, ...at });
         break;
       case 'upvoted':
         setBubbles(current => ({ ...current, [event.room]: agent ? { agent: agent.id, text: `▲ ${data.proposal_id}`, type: 'vote' } : null }));

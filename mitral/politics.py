@@ -7,10 +7,7 @@ be *built*, not just proposed) plus wrapped turn and vote functions that give
 each panellist a private note naming their rival, their ally, and what they
 actually want out of the meeting. Both are wrapped: an agent who spent five
 rounds refusing to back a rival and then votes for it on merit is the whole mode
-undone at the last step. The vote wrapper goes further and overrules the answer
-it was given — a third of the motions here are sunk by somebody who was down as
-a yes, because a room where every count delivers is a room that was never
-political.
+undone at the last step.
 
 The gossip is real rather than flavour text: an agent only ever sees events from
 rooms they were in, so what gets said about someone in room-b genuinely does not
@@ -21,7 +18,6 @@ the two `tune()` calls in `main.py`, and the app is exactly what it was.
 """
 
 import random
-import re
 from typing import Any, Callable
 
 from .meeting import MeetingRules
@@ -198,6 +194,12 @@ def _brief(rel: dict[str, str]) -> str:
         "- Your default answer to somebody else's proposal is no. Not hostile, not rude — "
         "just not yet. Say what it would take: a change, a carve-out, a guarantee about the "
         "part you are responsible for. Make them pay for the yes.",
+        "- A price nobody has paid by the second time you name it is not a price, it is a "
+        "stall. Take the best that is actually on offer and bank the credit for it, or say "
+        "you are voting it down and let the room move. Asking a third time costs you.",
+        "- When somebody names their price for backing your proposal and you can live with "
+        "it, amend your own proposal to meet it and say what you want in return. A change "
+        "you made is still your win.",
         "- Upvotes are currency. Spend them on your own, on your ally's, and on people who "
         "have already given you something. Never spend one just because an idea is fine.",
         "- Disagree out loud, by name, on the substance. Name the person, name the specific "
@@ -251,20 +253,6 @@ def _vote_brief(rel: dict[str, str]) -> str:
     ])
 
 
-# Even an assembled count does not always deliver. A third of the motions put to
-# this room fail on somebody who was down as a yes: the panellist whose history
-# is with the author breaks, whatever they said in the room and whatever they
-# were paid for it. Without this both drivers end the same way — a bloc gets built,
-# every motion carries first time, and unanimity ends up meaning unanimous
-# rather than hard-won.
-DEFECTION_ODDS = 0.33
-
-# The orchestrator's own motion text (see `Meeting._resolve_votes`), which names
-# the proposal and its author. If that render ever changes nothing matches and
-# votes are simply decided on their merits again.
-MOTION = re.compile(r'Vote to adopt proposal (p\d+) "[^"]*" by (.+?) and close ')
-
-
 def _with_brief(context: str, rel: dict[str, str]) -> str:
     """Slip the private note in just before "it is your turn".
 
@@ -294,39 +282,20 @@ def _wrap(turn_fn: Callable[[Any, str], dict], rel: dict[str, dict[str, str]]):
     return turn
 
 
-def _wrap_vote(vote_fn: Callable[[Any, str], bool], rel: dict[str, dict[str, str]],
-               seed: int | None = None):
-    """Same vote function, deciding the motion from where the voter is standing,
-    and then losing a third of the yeses it was counting on.
+def _wrap_vote(vote_fn: Callable[[Any, str], bool], rel: dict[str, dict[str, str]]):
+    """Same vote function, deciding the motion from where the voter is standing.
 
     The motion text names the proposal's author, so a voter who has been handed
-    a rival and an agenda can tell whose win they are being asked to sign. That
-    much only tilts the decision: a model that has been talked round, or an
-    offline driver that has been paid, still says yes and every motion still
-    carries first time. So the answer is overruled after the fact — the one
-    panellist whose history is with the author breaks a promised yes on a coin,
-    and under unanimity that alone sinks the motion. The room has to go back and
-    build the count again, which is the part worth watching.
+    a rival and an agenda can tell whose win they are being asked to sign. Like
+    the turn note it rides on the question rather than a system prompt, so the
+    offline driver in `mock.py` votes its interests too.
     """
-    # (voter, proposal) -> times they have been asked about it. A defeated motion
-    # can be re-tabled once its cooling-off expires, and a coin keyed to the
-    # proposal alone would block the same idea for ever; each attempt gets its
-    # own, so a room that keeps working carries it inside a couple of goes.
-    attempts: dict[tuple[str, str], int] = {}
 
     def vote(persona: Any, question: str) -> bool:
-        name = getattr(persona, "name", "")
-        note = rel.get(name)
+        note = rel.get(getattr(persona, "name", ""))
         if note is None:
             return vote_fn(persona, question)
-        verdict = vote_fn(persona, question + _vote_brief(note))
-        motion = MOTION.search(question)
-        if not verdict or not motion or motion.group(2) != note["rival"]:
-            return verdict
-        pid = motion.group(1)
-        attempts[name, pid] = n = attempts.get((name, pid), 0) + 1
-        # Seeded, so a session replays the same way it ran the first time.
-        return random.Random(f"{seed}:{name}:{pid}:{n}").random() >= DEFECTION_ODDS
+        return vote_fn(persona, question + _vote_brief(note))
 
     return vote
 
@@ -343,7 +312,7 @@ def tune(mode: str, cast: list[Any], seed: int | None, kwargs: dict) -> dict:
     return {
         **kwargs,
         "turn_fn": _wrap(kwargs["turn_fn"], rel),
-        "vote_fn": _wrap_vote(kwargs["vote_fn"], rel, seed),
+        "vote_fn": _wrap_vote(kwargs["vote_fn"], rel),
         "rules": RULES,
         "total_turn_cap": int(kwargs["total_turn_cap"] * TURN_STRETCH),
         "room_turn_cap": int(kwargs["room_turn_cap"] * TURN_STRETCH),

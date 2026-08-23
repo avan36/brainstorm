@@ -233,6 +233,26 @@ class PairingTests(unittest.TestCase):
 
         self.assertTrue(meeting._free_to_move(builder))
 
+    def test_you_cannot_invite_somebody_to_the_room_they_are_in(self):
+        meeting = self.meeting()
+        builder = meeting.agents["Builder"]
+        meeting._move(meeting.agents["Skeptic"], "room-a", kind="joined")
+
+        meeting._apply_action(builder, {"tool": "invite", "agent_id": "Skeptic", "room_id": "room-a"})
+
+        self.assertIn("already in room-a", builder.receipts[-1])
+        self.assertIsNone(builder.move_request)
+
+    def test_the_same_invitation_is_not_sent_twice(self):
+        meeting = self.meeting()
+        builder = meeting.agents["Builder"]
+        meeting._apply_action(builder, {"tool": "invite", "agent_id": "Skeptic", "room_id": "room-a"})
+
+        meeting._apply_action(builder, {"tool": "invite", "agent_id": "Skeptic", "room_id": "room-a"})
+
+        self.assertEqual(1, len(meeting.agents["Skeptic"].invites))
+        self.assertIn("already has your invitation", builder.receipts[-1])
+
     def test_a_queued_move_tells_you_it_is_waiting_on_a_partner(self):
         meeting = self.meeting()
         builder = meeting.agents["Builder"]
@@ -242,6 +262,85 @@ class PairingTests(unittest.TestCase):
 
         self.assertEqual(builder.room, PLENARY)
         self.assertIn("stays queued until somebody moves there with you", meeting._render_context(builder))
+
+
+class AmendmentTests(unittest.TestCase):
+    """A price named in the room has to have somewhere to be paid."""
+
+    def meeting(self):
+        m = Meeting(
+            "a night coffee shop",
+            [persona("Builder"), persona("Skeptic"), persona("Operator")],
+            turn_fn=lambda _persona, _context: {},
+            vote_fn=lambda _persona, _question: True,
+            working_rooms=False,
+        )
+        m._apply_action(m.agents["Builder"], {
+            "tool": "propose", "title": "Run the numbers", "body": "Model one shift."
+        })
+        return m
+
+    def test_the_author_can_rewrite_their_own_proposal(self):
+        meeting = self.meeting()
+
+        meeting._apply_action(meeting.agents["Builder"], {
+            "tool": "amend", "proposal_id": "p1", "body": "Model one shift. Skeptic runs it."
+        })
+
+        self.assertEqual("Model one shift. Skeptic runs it.", meeting.proposals["p1"].body)
+        self.assertEqual("amended", meeting.log[-1].kind)
+
+    def test_nobody_rewrites_somebody_elses_proposal(self):
+        meeting = self.meeting()
+        skeptic = meeting.agents["Skeptic"]
+
+        meeting._apply_action(skeptic, {"tool": "amend", "proposal_id": "p1", "body": "Mine now."})
+
+        self.assertEqual("Model one shift.", meeting.proposals["p1"].body)
+        self.assertIn("is Builder's", skeptic.receipts[-1])
+
+    def test_backing_already_given_survives_the_amendment(self):
+        meeting = self.meeting()
+        meeting._apply_action(meeting.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+
+        meeting._apply_action(meeting.agents["Builder"], {
+            "tool": "amend", "proposal_id": "p1", "body": "Model one shift. Skeptic runs it."
+        })
+
+        self.assertEqual(["Skeptic"], meeting.proposals["p1"].votes)
+
+    def test_the_amended_version_is_the_one_the_room_reads(self):
+        meeting = self.meeting()
+        meeting._apply_action(meeting.agents["Builder"], {
+            "tool": "amend", "proposal_id": "p1", "body": "Model one shift. Skeptic runs it."
+        })
+
+        context = meeting._render_context(meeting.agents["Skeptic"])
+
+        self.assertIn("Skeptic runs it.", context)
+        self.assertNotIn("Model one shift.\n", context)
+
+
+class SelfAttributionTests(unittest.TestCase):
+    """An agent that cannot tell which line is its own writes about itself."""
+
+    def test_your_own_lines_are_marked_as_yours(self):
+        meeting = Meeting(
+            "a night coffee shop",
+            [persona("Builder"), persona("Skeptic")],
+            turn_fn=lambda _persona, _context: {},
+            vote_fn=lambda _persona, _question: True,
+            working_rooms=False,
+        )
+        meeting.round = 1
+        meeting._emit(PLENARY, "spoke", "Builder", {"text": "Model one shift."})
+        meeting._emit(PLENARY, "spoke", "Skeptic", {"text": "Model two."})
+
+        context = meeting._render_context(meeting.agents["Builder"])
+
+        self.assertIn("You: Model one shift.", context)
+        self.assertIn("Skeptic: Model two.", context)
+        self.assertNotIn("Builder: Model one shift.", context)
 
 
 if __name__ == "__main__":
