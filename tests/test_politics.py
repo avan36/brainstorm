@@ -81,7 +81,7 @@ class SlowerDecisionTests(unittest.TestCase):
         four = [*CAST, persona("Chair")]
         m = Meeting(
             "a night coffee shop", four,
-            turn_fn=lambda _p, _c: {}, vote_fn=lambda p, _q: p.name == "Skeptic",
+            turn_fn=lambda _p, _c: {}, vote_fn=lambda p, _q: p.name in ("Builder", "Skeptic"),
             working_rooms=False, rules=RULES,
         )
         m.round = RULES.earliest_vote_round
