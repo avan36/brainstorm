@@ -90,6 +90,10 @@ meeting behaves. Everything else takes the same path it always did; `MeetingRule
 defaults are today's ordinary meeting exactly. The gossip is not flavour text: agents
 only see events from rooms they were in, so a working room really is a back room.
 
+The private note is appended to the *context*, not to a system prompt, so the offline
+driver in `mitral/mock.py` reads it too: demo runs argue, refuse, and trade upvotes the
+same way, and with `politics.py` deleted the pattern simply never matches.
+
 Exactly one panellist per run gets high `dominance`, otherwise the forceful archetype
 monologues.
 
