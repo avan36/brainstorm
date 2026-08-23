@@ -73,10 +73,22 @@ mechanisms enforce that, and they're easy to break accidentally:
    must move a different lever. `_collides()` catches the model plagiarising an earlier
    bio verbatim and re-rolls (up to 3 attempts, dropping the seed).
 
-Two modes share the same machinery, differing only in which pools they deal from and
-which system prompt they use: `grounded` (STAKE + TEMPERAMENT — ordinary colleagues,
-the default, for real work) and `wild` (LENS + VOICE — eccentric outsiders). `MODES`
-maps mode → (lens_pool, voice_pool).
+Three modes share the same machinery, differing only in which voice pool they deal
+from and which system prompt they use: `grounded` (TEMPERAMENT — ordinary colleagues,
+the default, for real work), `wild` (VOICE — eccentric outsiders), and `politics`
+(FACTIONAL — colleagues with history). `MODES` maps mode → voice pool.
+
+### Politics mode lives in one file
+
+`mitral/politics.py` is the whole of it: the voice pool, the persona prompt, the
+rivalry/ally/agenda dealt to each panellist, and a stiffer `MeetingRules` (two
+seconders, a supermajority, no adoption before round 3, a cooling-off after a defeat)
+so decisions have to be built rather than called for. It reaches the rest of the code
+through exactly three seams — `MODES` in `personality.py`, `_system()` next to it, and
+`politics_tune()` in `main._run_args`, which is the only place a mode changes how a
+meeting behaves. Everything else takes the same path it always did; `MeetingRules()`
+defaults are today's ordinary meeting exactly. The gossip is not flavour text: agents
+only see events from rooms they were in, so a working room really is a back room.
 
 Exactly one panellist per run gets high `dominance`, otherwise the forceful archetype
 monologues.

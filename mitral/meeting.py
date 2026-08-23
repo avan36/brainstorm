@@ -40,6 +40,23 @@ LOCK_IN_ROUNDS = 4
 # one leads early without monologuing.
 DOMINANCE_DECAY = 0.6
 
+
+@dataclass(frozen=True)
+class MeetingRules:
+    """How hard it is to get something decided.
+
+    The defaults are the ordinary meeting: one seconder, a simple majority, and
+    you may call a vote whenever you like. Modes that want a slower room pass a
+    stiffer set (see `mitral/politics.py`) rather than threading a mode flag
+    through the loop.
+    """
+
+    seconders_to_call_vote: int = 1   # upvotes from someone other than the author
+    vote_margin: float = 0.5          # yes votes must exceed occupants * this
+    earliest_vote_round: int = 0      # nothing is adopted before this round
+    cooling_off_rounds: int = 0       # a room's wait after a vote fails
+
+
 class Panellist(Protocol):
     """What the orchestrator needs from a persona. `personality.Persona` fits;
     tests can pass any stub with these attributes."""
@@ -119,6 +136,7 @@ class Meeting:
         working_rooms: bool = True,
         room_turn_cap: int = 18,
         total_turn_cap: int = 80,
+        rules: MeetingRules | None = None,
         on_event: Callable[[Event], None] | None = None,
         should_stop: Callable[[], bool] | None = None,
     ):
@@ -131,6 +149,7 @@ class Meeting:
         self.working_rooms = working_rooms
         self.room_turn_cap = room_turn_cap
         self.total_turn_cap = total_turn_cap
+        self.rules = rules or MeetingRules()
         self.on_event = on_event
         # Polled between turns so a hung-up client stops the spend: every turn is
         # a model call, and the loop would otherwise run to its cap regardless.
@@ -146,6 +165,8 @@ class Meeting:
         # room -> pending motion, resolved at the round boundary
         self.pending_votes: dict[str, dict] = {}
         self.pending_kicks: dict[str, dict] = {}
+        # room -> the round it may next be asked to decide something
+        self.vote_cooldown: dict[str, int] = {}
         self.result: MeetingResult | None = None
 
     # ------------------------------------------------------------- the loop
@@ -300,10 +321,21 @@ class Meeting:
         elif tool == "call_vote":
             pid = action.get("proposal_id")
             p = self.proposals.get(pid)
+            # Never ask for more seconders than there are other people in the
+            # room, or a pair in a working room could never decide anything.
+            needed = max(1, min(self.rules.seconders_to_call_vote, len(self.occupants(room)) - 1))
+            behind = len({voter for voter in p.votes if voter != p.author}) if p else 0
             if p is None or p.room != room:
                 agent.receipts.append(f"vote ignored: no proposal {pid} in this room")
-            elif not any(voter != p.author for voter in p.votes):
-                agent.receipts.append(f"vote ignored: {pid} needs another panellist's upvote first")
+            elif behind < needed:
+                agent.receipts.append(
+                    f"vote ignored: {pid} needs another panellist's upvote first" if needed == 1
+                    else f"vote ignored: {pid} needs {needed} other panellists behind it first, it has {behind}"
+                )
+            elif self.round < self.rules.earliest_vote_round:
+                agent.receipts.append("vote ignored: too early to put anything to this room")
+            elif self.round < self.vote_cooldown.get(room, 0):
+                agent.receipts.append("vote ignored: this room just voted something down — let it cool off")
             else:
                 self.pending_votes[room] = {"proposal_id": pid, "caller": agent.name}
                 self._emit(room, "vote_called", agent.name, {"proposal_id": pid})
@@ -344,7 +376,7 @@ class Meeting:
                 f"Reason: {motion['reason'] or 'none given'}. Kick them?"
             )
             yes = 1 + sum(1 for v in voters if self._safe_vote(v, question))  # caller is a yes
-            if yes > len(self.occupants(room)) / 2:
+            if yes > len(self.occupants(room)) * self.rules.vote_margin:
                 self._emit(room, "kicked", motion["target"], {"reason": motion["reason"]})
                 self._move(target, PLENARY, kind="returned")
 
@@ -369,12 +401,15 @@ class Meeting:
                 f'Alternatives still on the table:\n{comparison}'
             )
             yes = 1 + sum(1 for v in voters if self._safe_vote(v, question))
-            if yes > len(occupants) / 2:
+            if yes > len(occupants) * self.rules.vote_margin:
                 self._emit(room, "vote_passed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(occupants)})
                 self._close_room(room, winner=p)
                 if self.result:
                     return
             else:
+                # A defeat costs the room time, not just the motion: without the
+                # wait the same proposal is re-tabled on the very next round.
+                self.vote_cooldown[room] = self.round + self.rules.cooling_off_rounds
                 self._emit(room, "vote_failed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(occupants)})
 
     def _safe_vote(self, agent: AgentState, question: str) -> bool:
@@ -479,7 +514,7 @@ class Meeting:
             if len(occupants) < 2:
                 continue
             over_budget = self.room_turns[room] >= self.room_turn_cap
-            consensus = all(a.done for a in occupants)
+            consensus = all(a.done for a in occupants) and self.round >= self.rules.earliest_vote_round
             if over_budget or consensus:
                 self._close_room(room, winner=self._top_proposal(room))
                 if self.result:
@@ -542,8 +577,39 @@ class Meeting:
         if not self._free_to_move(agent):
             lines.append(f"\nYou joined this room recently; you can move again in {LOCK_IN_ROUNDS - (self.round - agent.joined_round)} round(s).")
 
+        orders = self._standing_orders(agent.room)
+        if orders:
+            lines.append("\n" + orders)
+
         lines.append("\nIt is your turn. Reply with your JSON turn.")
         return "\n".join(lines)
+
+    def _standing_orders(self, room: str) -> str:
+        """What it currently takes to get something adopted here.
+
+        Silent when the rules are the ordinary ones — the tool list already
+        describes those. A room that is harder to decide in has to say so, or
+        agents keep calling votes that the orchestrator quietly ignores.
+        """
+        r = self.rules
+        notes = []
+        if r.seconders_to_call_vote > 1:
+            notes.append(
+                f"a proposal needs {r.seconders_to_call_vote} upvotes from other panellists "
+                "before anyone may call a vote on it — line up the backing first"
+            )
+        if r.vote_margin > 0.5:
+            notes.append(
+                f"adopting it then takes more than {round(r.vote_margin * 100)}% of the room, "
+                "not a simple majority"
+            )
+        if self.round < r.earliest_vote_round:
+            notes.append(f"nothing may be adopted before round {r.earliest_vote_round}, and this is round {self.round}")
+        if self.round < self.vote_cooldown.get(room, 0):
+            notes.append(f"this room voted something down recently and may not vote again until round {self.vote_cooldown[room]}")
+        if not notes:
+            return ""
+        return "Standing orders here: " + "; ".join(notes) + "."
 
     @staticmethod
     def _describe(ev: Event) -> str:

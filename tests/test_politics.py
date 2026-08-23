@@ -1,0 +1,177 @@
+import unittest
+from types import SimpleNamespace
+
+from mitral.meeting import PLENARY, Meeting, MeetingRules
+from mitral.politics import POLITICS, RULES, relations, tune
+
+
+def persona(name):
+    return SimpleNamespace(name=name)
+
+
+CAST = [persona("Builder"), persona("Skeptic"), persona("Operator")]
+
+
+def meeting(rules=None, turn_fn=lambda _p, _c: {}, vote_fn=lambda _p, _q: True):
+    return Meeting(
+        "a night coffee shop", CAST,
+        turn_fn=turn_fn, vote_fn=vote_fn, working_rooms=False, rules=rules,
+    )
+
+
+class SlowerDecisionTests(unittest.TestCase):
+    """A politics room has to build a decision, not just call for one."""
+
+    def table(self, m):
+        builder = m.agents["Builder"]
+        m._apply_action(builder, {"tool": "propose", "title": "Run the numbers", "body": "Model one shift."})
+        return builder
+
+    def test_one_seconder_is_not_enough_to_call_a_vote(self):
+        m = meeting(RULES)
+        m.round = RULES.earliest_vote_round
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        self.assertNotIn(PLENARY, m.pending_votes)
+        self.assertIn("needs 2 other panellists", builder.receipts[-1])
+
+    def test_a_bloc_can_call_a_vote(self):
+        m = meeting(RULES)
+        m.round = RULES.earliest_vote_round
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
+
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        self.assertIn(PLENARY, m.pending_votes)
+
+    def test_nothing_is_adopted_in_the_opening_rounds(self):
+        m = meeting(RULES)
+        m.round = RULES.earliest_vote_round - 1
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
+
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        self.assertNotIn(PLENARY, m.pending_votes)
+        self.assertIn("too early", builder.receipts[-1])
+
+    def test_a_defeat_costs_the_room_rounds(self):
+        m = meeting(RULES, vote_fn=lambda _p, _q: False)
+        m.round = RULES.earliest_vote_round
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        m._resolve_votes()  # one yes (the caller) out of three — fails
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        self.assertNotIn(PLENARY, m.pending_votes)
+        self.assertIn("cool off", builder.receipts[-1])
+
+    def test_a_simple_majority_no_longer_adopts(self):
+        # Two of four said yes: enough under the ordinary rules, short of the
+        # supermajority politics asks for.
+        four = [*CAST, persona("Chair")]
+        m = Meeting(
+            "a night coffee shop", four,
+            turn_fn=lambda _p, _c: {}, vote_fn=lambda p, _q: p.name == "Skeptic",
+            working_rooms=False, rules=RULES,
+        )
+        m.round = RULES.earliest_vote_round
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        m._resolve_votes()
+
+        self.assertIsNone(m.result)
+        self.assertEqual("vote_failed", [e.kind for e in m.log][-1])
+
+
+class ContainmentTests(unittest.TestCase):
+    """Politics must not leak into anybody else's meeting."""
+
+    def test_default_rules_are_the_ordinary_meeting(self):
+        m = meeting()
+        self.assertEqual(m.rules, MeetingRules())
+        self.assertEqual("", m._standing_orders(PLENARY))
+
+    def test_tune_leaves_other_modes_alone(self):
+        args = {"turn_fn": "t", "vote_fn": "v", "total_turn_cap": 90, "room_turn_cap": 20}
+        for mode in ("grounded", "wild"):
+            self.assertEqual(tune(mode, CAST, 1, dict(args)), args)
+
+    def test_tune_stretches_the_budget_and_swaps_the_rules(self):
+        args = {"turn_fn": lambda _p, _c: {}, "vote_fn": "v", "total_turn_cap": 90, "room_turn_cap": 20}
+        tuned = tune(POLITICS, CAST, 1, dict(args))
+        self.assertEqual(tuned["rules"], RULES)
+        self.assertGreater(tuned["total_turn_cap"], args["total_turn_cap"])
+        self.assertIsNot(tuned["turn_fn"], args["turn_fn"])
+
+    def test_a_stiff_room_says_so_in_the_context(self):
+        m = meeting(RULES)
+        m.round = 1
+        orders = m._standing_orders(PLENARY)
+        self.assertIn("2 upvotes", orders)
+        self.assertIn("not a simple majority", orders)
+        self.assertIn("before round 3", orders)
+
+
+class PrivateNoteTests(unittest.TestCase):
+    def contexts(self):
+        seen = []
+        args = tune(POLITICS, CAST, 5, {
+            "turn_fn": lambda p, c: seen.append((p.name, c)) or {"speak": "…"},
+            "vote_fn": lambda _p, _q: False,
+            "working_rooms": False, "total_turn_cap": 5, "room_turn_cap": 5,
+        })
+        Meeting("a night coffee shop", CAST, **args).run()
+        return seen
+
+    def test_everyone_gets_a_rival_and_an_ally(self):
+        rel = relations(CAST, 5)
+        for name, r in rel.items():
+            self.assertNotEqual(r["rival"], name)
+            self.assertNotEqual(r["ally"], name)
+            self.assertNotEqual(r["rival"], r["ally"])
+            self.assertTrue(r["agenda"])
+        # Everybody is somebody's problem.
+        self.assertEqual(len({r["rival"] for r in rel.values()}), len(CAST))
+
+    def test_each_note_carries_only_that_persons_business(self):
+        rel = relations(CAST, 5)
+        notes = 0
+        for name, context in self.contexts():
+            if "private note" not in context:
+                continue
+            notes += 1
+            note = context.split("--- private note, for you only ---")[1]
+            self.assertIn(rel[name]["rival"], note)
+            self.assertIn(rel[name]["agenda"], note)
+            self.assertNotIn(name, note.splitlines()[1])  # nobody is their own rival
+        self.assertTrue(notes)
+
+    def test_the_zeroth_turn_stays_out_of_the_politics(self):
+        zeroth = [c for _n, c in self.contexts() if "This is the zeroth turn" in c]
+        self.assertTrue(zeroth)
+        for context in zeroth:
+            self.assertNotIn("private note", context)
+
+    def test_the_note_comes_before_the_prompt_to_reply(self):
+        live = [c for _n, c in self.contexts() if "private note" in c]
+        self.assertTrue(live)
+        for context in live:
+            self.assertEqual(1, context.count("It is your turn."))
+            self.assertLess(context.index("private note"), context.index("It is your turn."))
+
+
+if __name__ == "__main__":
+    unittest.main()
