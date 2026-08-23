@@ -84,6 +84,10 @@ the default, for real work), `wild` (VOICE — eccentric outsiders), and `politi
 rivalry/ally/agenda dealt to each panellist, and a stiffer `MeetingRules` (two
 seconders, unanimity — one refusal sinks it — no adoption before round 3, a
 cooling-off after a defeat) so decisions have to be built rather than called for.
+Half the motions are then sunk anyway: `_wrap_vote` overrules the answer the
+driver gave it, so the one panellist whose history is with the author breaks a
+promised yes on a coin and the count has to be rebuilt. It lands after the vote
+rather than in the prompt, so the LLM and the offline driver defect alike.
 It reaches the rest of the code through exactly three seams — `MODES` in `personality.py`, `_system()` next to it, and
 `politics_tune()` in `main._run_args`, which is the only place a mode changes how a
 meeting behaves. Everything else takes the same path it always did; `MeetingRules()`

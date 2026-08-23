@@ -201,5 +201,50 @@ class PrivateNoteTests(unittest.TestCase):
             self.assertLess(context.index("private note"), context.index("It is your turn."))
 
 
+class DefectionTests(unittest.TestCase):
+    """A yes in the room is not a yes in the vote."""
+
+    def motion(self, pid, author):
+        return f'Vote to adopt proposal {pid} "Run the numbers" by {author} and close plenary.\n'
+
+    def votes(self, seed=1, answer=True):
+        """The tuned vote function, over a driver that agrees to everything."""
+        return tune(POLITICS, CAST, seed, {
+            "turn_fn": lambda _p, _c: {}, "vote_fn": lambda _p, _q: answer,
+            "total_turn_cap": 90, "room_turn_cap": 20,
+        })["vote_fn"]
+
+    def test_half_of_a_rivals_promised_yeses_break(self):
+        rel = relations(CAST, 1)
+        vote, voter = self.votes(1), CAST[0]
+        author = rel[voter.name]["rival"]
+        yes = sum(vote(voter, self.motion(f"p{i}", author)) for i in range(200))
+        self.assertTrue(70 <= yes <= 130, yes)
+
+    def test_only_the_person_with_history_breaks(self):
+        rel = relations(CAST, 1)
+        vote = self.votes(1)
+        for voter in CAST:
+            for other in CAST:
+                if other.name in (voter.name, rel[voter.name]["rival"]):
+                    continue
+                self.assertTrue(all(vote(voter, self.motion(f"p{i}", other.name))
+                                    for i in range(20)))
+
+    def test_a_no_is_never_talked_into_a_yes(self):
+        rel = relations(CAST, 1)
+        vote, voter = self.votes(1, answer=False), CAST[0]
+        author = rel[voter.name]["rival"]
+        self.assertFalse(any(vote(voter, self.motion(f"p{i}", author)) for i in range(50)))
+
+    def test_a_defeated_motion_is_not_blocked_for_ever(self):
+        # Each re-tabling gets its own coin — otherwise a room that does the work
+        # of rebuilding the count can never carry the same idea.
+        rel = relations(CAST, 1)
+        vote, voter = self.votes(1), CAST[0]
+        question = self.motion("p1", rel[voter.name]["rival"])
+        self.assertTrue(any(vote(voter, question) for _ in range(10)))
+
+
 if __name__ == "__main__":
     unittest.main()

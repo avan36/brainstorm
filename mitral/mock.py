@@ -234,6 +234,7 @@ class MockDriver:
         }
         self.split_started = False
         self.room_proposed = False
+        self.carried = False
         self.deck = self.rng.sample(IDEAS, len(IDEAS))
         # The shared ledger. Everything in it is visible in somebody's context;
         # keeping it here saves re-parsing the whole transcript every turn.
@@ -388,9 +389,18 @@ class MockDriver:
                 return {"speak": "On my way — hold that thought, everyone.",
                         "actions": [{"tool": "join_room", "room_id": "room-a"}]}
 
-            if persona.name == self.founder and "carried from room-a" in context and proposals:
-                return self._move_adoption(persona, me, proposals[-1][0], proposals, others,
-                                           needed, context, rel)
+            # Once something has been carried out of the working room, the
+            # founder's whole job in plenary is getting it adopted — including
+            # after a defeat, by which point the carry has long scrolled out of
+            # the visible context. Sticky, then: otherwise the one panellist who
+            # re-tables the motion drifts off into small talk and bows out, and
+            # the turn budget picks the winner instead of the room.
+            if persona.name == self.founder and proposals and (
+                    self.carried or "carried from room-a" in context):
+                self.carried = True
+                mine = [p for p in self._live(proposals) if p[1] == persona.name]
+                return self._move_adoption(persona, me, (mine or proposals[-1:])[0][0], proposals,
+                                           others, needed, context, rel)
 
             if rel:
                 return self._transact(persona, me, rel, proposals, others, needed, room,
