@@ -434,14 +434,15 @@ class Meeting:
             )
             if self.rules.vote_margin >= 1.0:
                 question += "\nThis room adopts only by unanimity: your no alone sinks it."
-            # The caller is polled like everybody else rather than counted as an
-            # automatic yes. Calling a vote is a procedural move, not a promise:
-            # their ballot is as private as the rest until the tally lands, and
-            # somebody who put a motion up and then quietly failed to back it is
-            # a thing that happens in rooms.
-            yes = sum(1 for v in occupants if self._safe_vote(v, question))
-            if self.rules.carries(yes, len(occupants)):
-                self._emit(room, "vote_passed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(occupants)})
+            # Nobody votes their own idea through, the same way nobody votes on
+            # their own removal: the author abstains and the electorate is the
+            # room minus them. Everyone else is polled, the caller included —
+            # calling a vote is a procedural move rather than a promise, so
+            # their ballot stays as private as the rest until the tally lands.
+            voters = [a for a in occupants if a.name != p.author]
+            yes = sum(1 for v in voters if self._safe_vote(v, question))
+            if voters and self.rules.carries(yes, len(voters)):
+                self._emit(room, "vote_passed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(voters)})
                 self._close_room(room, winner=p)
                 if self.result:
                     return
@@ -449,7 +450,7 @@ class Meeting:
                 # A defeat costs the room time, not just the motion: without the
                 # wait the same proposal is re-tabled on the very next round.
                 self.vote_cooldown[room] = self.round + self.rules.cooling_off_rounds
-                self._emit(room, "vote_failed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(occupants)})
+                self._emit(room, "vote_failed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(voters)})
 
     def _safe_vote(self, agent: AgentState, question: str) -> bool:
         try:
@@ -651,7 +652,8 @@ class Meeting:
             )
         if r.vote_margin >= 1.0:
             notes.append(
-                "adopting it then takes every panellist in the room — one refusal sinks it, "
+                "adopting it then takes every panellist in the room bar its author — one "
+                "refusal sinks it, "
                 "so a holdout has to be answered, not outvoted"
             )
         elif r.vote_margin > 0.5:
