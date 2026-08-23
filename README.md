@@ -62,6 +62,18 @@ npm run dev
 
 Open the URL Vite prints, usually [http://localhost:5173](http://localhost:5173). To confirm the backend sees your key, visit [http://localhost:8000/api/health](http://localhost:8000/api/health) and check that `llm_configured` is `true`.
 
+### Give them a document to argue over
+
+On the setup screen, attach a PDF (or drop one on the dashed panel) and the panel reviews
+*that* instead of a blank page. The cast is written for the document, everyone has it in
+front of them for the whole meeting, and they quote it, test its assumptions, and say
+what it leaves out — so proposals answer the actual brief rather than the topic in the
+abstract. You can ask a panellist about it mid-meeting too.
+
+The text is extracted server-side and never stored. Long documents are trimmed to keep
+the cost sane, and the panel is told when that happened; a scanned PDF with no selectable
+text is refused rather than quietly arriving empty.
+
 ## Configuration
 
 The defaults work for local development. These environment variables are optional:
