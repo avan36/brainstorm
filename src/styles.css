@@ -129,10 +129,19 @@ input:focus { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft);
 .flame { animation:flicker .9s steps(2,end) infinite; transform-origin:50% 100%; }
 .flame-core { animation-duration:.62s; }
 @keyframes flicker { 50% { opacity:.6; transform:scaleY(.85); } }
-/* the boardwalk bench and the rooftop table are already drawn, so the generic
-   per-sprite chair would stack a second seat on top of them */
+/* scenes that draw their own seating — the boardwalk bench, the rooftop table,
+   the diner stools, the laundromat chairs — would otherwise stack a second seat
+   on top of it, since the generic per-sprite chair knows nothing about them */
 .stage .room[data-scene="boardwalk"] .sprite-wrap::before,
+.stage .room[data-scene="diner"] .sprite-wrap::before,
+.stage .room[data-scene="laundromat"] .sprite-wrap::before,
 .stage .room[data-scene="rooftop"] .sprite-wrap::before { display:none; }
+/* the diner sign, and the one machine still on its cycle. The tumble's origin
+   is the middle drum's centre in scene coordinates, so it spins in place. */
+.neon { animation:neon 4.4s ease-in-out infinite; }
+@keyframes neon { 0%,88%,100% { opacity:1; } 91% { opacity:.35; } 94% { opacity:1; } 96% { opacity:.5; } }
+.tumble { transform-origin:47px 33px; animation:tumble 2.6s linear infinite; }
+@keyframes tumble { to { transform:rotate(360deg); } }
 /* --- A note slipped from one panellist to another -------------------------- */
 /* Positioned in stage content coordinates by Stage.jsx; --dx/--dy carry it to
    the recipient, wherever they are standing. */

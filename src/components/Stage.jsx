@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Avatar from './Avatar';
-import StageDecor, { Door, RoomDecor, SCENE_NAMES } from './StageDecor';
+import StageDecor, { Door, RoomDecor } from './StageDecor';
 import { drawSprite } from '../sprites';
 
 const ROOMS = [
@@ -63,7 +63,7 @@ function Walker({ walker }) {
   </span>;
 }
 
-export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFocusRoom, note, fullscreen, onToggleFullscreen }) {
+export default function Stage({ crew, speakers, bubbles, moves, scenes, focusRoom, onFocusRoom, note, fullscreen, onToggleFullscreen }) {
   const stage = useRef(null);
   const [lonely, setLonely] = useState([]);
   const [flight, setFlight] = useState(null);
@@ -189,7 +189,7 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
           tabIndex={0}
           aria-pressed={focused}
           aria-label={`Read the ${label} transcript`}
-          data-scene={SCENE_NAMES[roomId]}
+          data-scene={scenes[roomId]}
           data-room={roomId}
           onClick={() => onFocusRoom(focused ? null : roomId)}
           onKeyDown={event => {
@@ -199,7 +199,7 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
           }}
           className={`room ${roomId} ${here.length ? '' : 'vacant'} ${focused ? 'focused' : ''} ${focusRoom && !focused ? 'dimmed' : ''}`}
         >
-          <RoomDecor roomId={roomId} />
+          <RoomDecor scene={scenes[roomId]} />
           {DOORS[roomId].map(to => <Door key={to} to={to} open={busy.has(`${roomId}>${to}`)} />)}
           <h3>{label}{focused && <span className="room-reading">reading</span>}</h3>
           {roomId === 'plenary' && <div className="table" aria-hidden="true" />}

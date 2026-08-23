@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Setup from './components/Setup';
 import Stage from './components/Stage';
+import { dealScenes } from './components/StageDecor';
 import { IdeaBoard, Transcript } from './components/Panels';
 import Verdict from './components/Verdict';
 import { streamMeeting, replyAs, stopMeeting } from './api';
@@ -58,6 +59,8 @@ export default function App() {
   // invitation, measured once by the stage, then cleared on a timer.
   const [note, setNote] = useState(null);
   const [stageFull, setStageFull] = useState(false);
+  // Where the three breakout rooms are this time round.
+  const [scenes, setScenes] = useState(dealScenes);
   const [winner, setWinner] = useState(null);
   // The decision trail: the handful of events that actually moved the outcome,
   // kept apart from the chat log so the verdict modal reads as a summary.
@@ -112,6 +115,7 @@ export default function App() {
     window.clearTimeout(noteTimer.current); setNote(null);
     clearMoves();
     resetOddments();
+    setScenes(dealScenes());
     queues.current = {}; pumps.current = {};
     const token = ++run.current;
     cancelled.current = false;
@@ -488,7 +492,7 @@ export default function App() {
       {phase === 'running' && <main className="session">
         <div className="topic-chip"><small>TOPIC</small>{topic}<span className={`api-state ${connectionStatus === 'online' && !stopped ? 'connected' : ''}`}>{stopped ? 'offline' : connectionStatus}</span></div>
         <div ref={workspace} className={`workspace ${chatExpanded ? 'chat-expanded' : ''} ${stageFull ? 'fullscreen' : ''}`} style={{ '--chat-width': `${chatWidth}px` }}>
-          <Stage crew={crew} speakers={speakers} bubbles={bubbles} moves={moves} focusRoom={focusRoom} onFocusRoom={setFocusRoom} note={note} fullscreen={stageFull} onToggleFullscreen={() => { setChatExpanded(false); setStageFull(current => !current); }} />
+          <Stage crew={crew} speakers={speakers} bubbles={bubbles} moves={moves} scenes={scenes} focusRoom={focusRoom} onFocusRoom={setFocusRoom} note={note} fullscreen={stageFull} onToggleFullscreen={() => { setChatExpanded(false); setStageFull(current => !current); }} />
           <div className="chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" tabIndex="0" onPointerDown={resizeChat} onKeyDown={resizeChatWithKeyboard} />
           <Transcript entries={visibleEntries} onCopy={() => copyTranscript(visibleEntries)} copied={copied} focusRoom={focusRoom} focusLabel={focusRoom && roomLabel(focusRoom)} onClearFocus={() => setFocusRoom(null)} expanded={chatExpanded} onToggleExpanded={() => setChatExpanded(current => !current)} />
         </div>
