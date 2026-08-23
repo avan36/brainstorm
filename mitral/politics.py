@@ -8,8 +8,9 @@ each panellist a private note naming their rival, their ally, and what they
 actually want out of the meeting. Both are wrapped: an agent who spent five
 rounds refusing to back a rival and then votes for it on merit is the whole mode
 undone at the last step. The vote wrapper goes further and overrules the answer
-it was given — half the motions here are sunk by somebody who was down as a yes,
-because a room where every count delivers is a room that was never political.
+it was given — a third of the motions here are sunk by somebody who was down as
+a yes, because a room where every count delivers is a room that was never
+political.
 
 The gossip is real rather than flavour text: an agent only ever sees events from
 rooms they were in, so what gets said about someone in room-b genuinely does not
@@ -250,13 +251,13 @@ def _vote_brief(rel: dict[str, str]) -> str:
     ])
 
 
-# Even an assembled count does not always deliver. Half the motions put to this
-# room fail on somebody who was down as a yes: the panellist whose history is
-# with the author breaks, whatever they said in the room and whatever they were
-# paid for it. Without this both drivers end the same way — a bloc gets built,
+# Even an assembled count does not always deliver. A third of the motions put to
+# this room fail on somebody who was down as a yes: the panellist whose history
+# is with the author breaks, whatever they said in the room and whatever they
+# were paid for it. Without this both drivers end the same way — a bloc gets built,
 # every motion carries first time, and unanimity ends up meaning unanimous
 # rather than hard-won.
-DEFECTION_ODDS = 0.5
+DEFECTION_ODDS = 0.33
 
 # The orchestrator's own motion text (see `Meeting._resolve_votes`), which names
 # the proposal and its author. If that render ever changes nothing matches and
@@ -296,7 +297,7 @@ def _wrap(turn_fn: Callable[[Any, str], dict], rel: dict[str, dict[str, str]]):
 def _wrap_vote(vote_fn: Callable[[Any, str], bool], rel: dict[str, dict[str, str]],
                seed: int | None = None):
     """Same vote function, deciding the motion from where the voter is standing,
-    and then losing half of the yeses it was counting on.
+    and then losing a third of the yeses it was counting on.
 
     The motion text names the proposal's author, so a voter who has been handed
     a rival and an agenda can tell whose win they are being asked to sign. That
@@ -310,7 +311,7 @@ def _wrap_vote(vote_fn: Callable[[Any, str], bool], rel: dict[str, dict[str, str
     # (voter, proposal) -> times they have been asked about it. A defeated motion
     # can be re-tabled once its cooling-off expires, and a coin keyed to the
     # proposal alone would block the same idea for ever; each attempt gets its
-    # own, so a room that keeps working carries it in two goes on average.
+    # own, so a room that keeps working carries it inside a couple of goes.
     attempts: dict[tuple[str, str], int] = {}
 
     def vote(persona: Any, question: str) -> bool:
