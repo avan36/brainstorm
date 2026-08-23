@@ -57,9 +57,20 @@ class MeetingRules:
     """
 
     seconders_to_call_vote: int = 1   # upvotes from someone other than the author
-    vote_margin: float = 0.5          # yes votes must exceed occupants * this
+    vote_margin: float = 0.5          # share of the electorate that must say yes; 1.0 = unanimity
     earliest_vote_round: int = 0      # nothing is adopted before this round
     cooling_off_rounds: int = 0       # a room's wait after a vote fails
+
+    def carries(self, yes: int, electorate: int) -> bool:
+        """Does a motion with this many yes votes pass?
+
+        The margin is a fraction of the room to clear — except at 1.0, where
+        "more than all of them" is unreachable, so the rule means unanimity
+        instead: everyone entitled to vote has to say yes, one no sinks it.
+        """
+        if self.vote_margin >= 1.0:
+            return yes >= electorate
+        return yes > electorate * self.vote_margin
 
 
 class Panellist(Protocol):
@@ -396,7 +407,9 @@ class Meeting:
                 f"Reason: {motion['reason'] or 'none given'}. Kick them?"
             )
             yes = 1 + sum(1 for v in voters if self._safe_vote(v, question))  # caller is a yes
-            if yes > len(self.occupants(room)) * self.rules.vote_margin:
+            # Nobody votes on their own removal, so the electorate is the room
+            # minus the target — otherwise a unanimity rule makes kicks impossible.
+            if self.rules.carries(yes, len(self.occupants(room)) - 1):
                 self._emit(room, "kicked", motion["target"], {"reason": motion["reason"]})
                 self._move(target, PLENARY, kind="returned")
 
@@ -420,8 +433,10 @@ class Meeting:
                 f'Candidate ({len(p.votes)} upvotes): {p.body}\n'
                 f'Alternatives still on the table:\n{comparison}'
             )
+            if self.rules.vote_margin >= 1.0:
+                question += "\nThis room adopts only by unanimity: your no alone sinks it."
             yes = 1 + sum(1 for v in voters if self._safe_vote(v, question))
-            if yes > len(occupants) * self.rules.vote_margin:
+            if self.rules.carries(yes, len(occupants)):
                 self._emit(room, "vote_passed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(occupants)})
                 self._close_room(room, winner=p)
                 if self.result:
@@ -630,7 +645,12 @@ class Meeting:
                 f"a proposal needs {r.seconders_to_call_vote} upvotes from other panellists "
                 "before anyone may call a vote on it — line up the backing first"
             )
-        if r.vote_margin > 0.5:
+        if r.vote_margin >= 1.0:
+            notes.append(
+                "adopting it then takes every panellist in the room — one refusal sinks it, "
+                "so a holdout has to be answered, not outvoted"
+            )
+        elif r.vote_margin > 0.5:
             notes.append(
                 f"adopting it then takes more than {round(r.vote_margin * 100)}% of the room, "
                 "not a simple majority"

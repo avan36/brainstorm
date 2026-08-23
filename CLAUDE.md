@@ -82,9 +82,9 @@ the default, for real work), `wild` (VOICE — eccentric outsiders), and `politi
 
 `mitral/politics.py` is the whole of it: the voice pool, the persona prompt, the
 rivalry/ally/agenda dealt to each panellist, and a stiffer `MeetingRules` (two
-seconders, a supermajority, no adoption before round 3, a cooling-off after a defeat)
-so decisions have to be built rather than called for. It reaches the rest of the code
-through exactly three seams — `MODES` in `personality.py`, `_system()` next to it, and
+seconders, unanimity — one refusal sinks it — no adoption before round 3, a
+cooling-off after a defeat) so decisions have to be built rather than called for.
+It reaches the rest of the code through exactly three seams — `MODES` in `personality.py`, `_system()` next to it, and
 `politics_tune()` in `main._run_args`, which is the only place a mode changes how a
 meeting behaves. Everything else takes the same path it always did; `MeetingRules()`
 defaults are today's ordinary meeting exactly. The gossip is not flavour text: agents

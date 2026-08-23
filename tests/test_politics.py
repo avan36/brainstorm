@@ -77,7 +77,7 @@ class SlowerDecisionTests(unittest.TestCase):
 
     def test_a_simple_majority_no_longer_adopts(self):
         # Two of four said yes: enough under the ordinary rules, short of the
-        # supermajority politics asks for.
+        # whole room politics asks for.
         four = [*CAST, persona("Chair")]
         m = Meeting(
             "a night coffee shop", four,
@@ -94,6 +94,34 @@ class SlowerDecisionTests(unittest.TestCase):
 
         self.assertIsNone(m.result)
         self.assertEqual("vote_failed", [e.kind for e in m.log][-1])
+
+
+    def test_one_refusal_sinks_it(self):
+        # Everyone but the Operator is for it. In this room that is a defeat.
+        m = meeting(RULES, vote_fn=lambda p, _q: p.name != "Operator")
+        m.round = RULES.earliest_vote_round
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        m._resolve_votes()
+
+        self.assertIsNone(m.result)
+        self.assertEqual("vote_failed", m.log[-1].kind)
+
+    def test_the_whole_room_adopts(self):
+        m = meeting(RULES)
+        m.round = RULES.earliest_vote_round
+        builder = self.table(m)
+        m._apply_action(m.agents["Skeptic"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(m.agents["Operator"], {"tool": "upvote", "proposal_id": "p1"})
+        m._apply_action(builder, {"tool": "call_vote", "proposal_id": "p1"})
+
+        m._resolve_votes()
+
+        self.assertIsNotNone(m.result)
+        self.assertEqual("p1", m.result.answer.id)
 
 
 class ContainmentTests(unittest.TestCase):
@@ -121,7 +149,7 @@ class ContainmentTests(unittest.TestCase):
         m.round = 1
         orders = m._standing_orders(PLENARY)
         self.assertIn("2 upvotes", orders)
-        self.assertIn("not a simple majority", orders)
+        self.assertIn("every panellist in the room", orders)
         self.assertIn("before round 3", orders)
 
 
