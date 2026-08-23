@@ -10,6 +10,21 @@ const ROOMS = [
   ['room-c', 'Room C'],
 ];
 
+// Which doors each room has, and where each one leads. The plenary opens onto
+// every breakout room; a breakout room has the one door back. A walk therefore
+// always leaves by a door of the room it is leaving — you cannot reach a door
+// in a room you have not walked to yet.
+const DOORS = {
+  plenary: ['room-a', 'room-b', 'room-c'],
+  'room-a': ['plenary'],
+  'room-b': ['plenary'],
+  'room-c': ['plenary'],
+};
+
+// The door you leave `from` by, headed for `to`. Breakout to breakout is two
+// hops in the fiction, so both ends use their door onto the plenary.
+const exitDoor = (from, to) => (from === 'plenary' ? to : 'plenary');
+
 // How long somebody has to be the only person in a room before they admit it.
 // Room splits resolve in one round, so a shorter dwell just flashes the bubble
 // at people who were briefly alone in passing.
@@ -93,10 +108,11 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
     });
   }, [note?.id]);
 
-  // Somebody changing rooms walks there. Measured the same way as the note: off
+  // Somebody changing rooms walks out. Measured the same way as the note: off
   // the DOM, from where they are standing now to the door of the room they are
-  // headed for. App.jsx only moves them into that room once the walk is over,
-  // so the sprite we hide here is still in its old seat while this runs.
+  // standing in that leads where they are going. App.jsx only moves them into
+  // the new room once the walk is over, so the sprite we hide here — and the
+  // room we read off the DOM — is still their old seat while this runs.
   useLayoutEffect(() => {
     const root = stage.current;
     const live = new Set(moves.map(move => move.id));
@@ -108,12 +124,14 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
     const made = [];
     for (const move of fresh) {
       measured.current.add(move.id);
-      const door = root.querySelector(`[data-room="${move.room}"] .room-door`);
-      if (!door) continue;
-      const end = door.getBoundingClientRect();
       move.agents.forEach((agent, index) => {
         const from = root.querySelector(`[data-agent="${agent.id}"] .sprite-wrap`);
         if (!from) return;
+        // A batch can set off from different rooms, so the door is per walker.
+        const here = from.closest('[data-room]')?.dataset.room;
+        const door = root.querySelector(`[data-room="${here}"] .room-door[data-to="${exitDoor(here, move.room)}"]`);
+        if (!door) return;
+        const end = door.getBoundingClientRect();
         const start = from.getBoundingClientRect();
         made.push({
           id: `${move.id}-${agent.id}`,
@@ -132,6 +150,19 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
     }
     if (made.length) setWalkers(current => [...current, ...made]);
   }, [moves]);
+
+  // Both ends of a walk light up: the door the movers leave by and the one they
+  // come in through. Their room only changes when they arrive, so `crew` still
+  // says where each of them set off from.
+  const busy = new Set();
+  for (const move of moves) {
+    for (const mover of move.agents) {
+      const from = crew.find(agent => agent.id === mover.id)?.room;
+      if (!from || from === move.room) continue;
+      busy.add(`${from}>${exitDoor(from, move.room)}`);
+      busy.add(`${move.room}>${exitDoor(move.room, from)}`);
+    }
+  }
 
   return <section ref={stage} className="stage card" aria-label="Brainstorm stage">
     <StageDecor />
@@ -152,7 +183,6 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
       {ROOMS.map(([roomId, label]) => {
         const here = crew.filter(agent => agent.room === roomId);
         const focused = focusRoom === roomId;
-        const arriving = moves.some(move => move.room === roomId);
         return <div
           key={roomId}
           role="button"
@@ -170,7 +200,7 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
           className={`room ${roomId} ${here.length ? '' : 'vacant'} ${focused ? 'focused' : ''} ${focusRoom && !focused ? 'dimmed' : ''}`}
         >
           <RoomDecor roomId={roomId} />
-          <Door open={arriving} />
+          {DOORS[roomId].map(to => <Door key={to} to={to} open={busy.has(`${roomId}>${to}`)} />)}
           <h3>{label}{focused && <span className="room-reading">reading</span>}</h3>
           {roomId === 'plenary' && <div className="table" aria-hidden="true" />}
           <div className="room-cast">

@@ -184,12 +184,13 @@ const SCENES = { plenary: Hall, 'room-a': Boardwalk, 'room-b': Fireside, 'room-c
 // room-b as the fireside every run, not that it surprises you.
 export const SCENE_NAMES = { plenary: 'hall', 'room-a': 'boardwalk', 'room-b': 'fireside', 'room-c': 'rooftop' };
 
-/* --- The way in ----------------------------------------------------------- */
-/* Every room is entered through the same stage door, standing on the floor at
- * its left edge. Stage.jsx measures this element to know where a walking
- * panellist is headed, so it has to stay in the DOM even while shut. */
-export function Door({ open }) {
-  return <span className={`room-door ${open ? 'open' : ''}`} aria-hidden="true">
+/* --- The way out ---------------------------------------------------------- */
+/* A door stands on the floor of the room it belongs to and leads to exactly one
+ * other room — `to`. The plenary has one per breakout room, along its bottom
+ * edge above them; a breakout room has the single door back. Stage.jsx measures
+ * these to aim a walk, so they stay in the DOM even while shut. */
+export function Door({ to, open }) {
+  return <span className={`room-door ${open ? 'open' : ''}`} data-to={to} aria-hidden="true">
     <span className="door-hole" />
     <span className="door-panel" />
   </span>;

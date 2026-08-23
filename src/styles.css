@@ -146,9 +146,19 @@ input:focus { border-color:var(--brand); box-shadow:0 0 0 3px var(--brand-soft);
   100% { opacity:0; transform:translate(calc(-50% + var(--dx)),var(--dy)) scale(.68) rotate(0); }
 }
 /* --- Changing rooms: a walk, and a door ------------------------------------ */
-/* The door stands on the floor at the left of every room. Stage.jsx measures it
-   to aim the walk, so it is always in the DOM — shut, it is just scenery. */
+/* A breakout room has one door, on the floor at its left, leading back to the
+   plenary. Stage.jsx measures it to aim the walk, so it is always in the DOM —
+   shut, it is just scenery. */
 .room-door { position:absolute; z-index:1; left:9px; bottom:9px; width:26px; height:42px; pointer-events:none; perspective:90px; }
+/* The plenary instead has one door per breakout room, along the bottom edge it
+   shares with them, so you leave by the door nearest where you are going. The
+   ±13px is the room's own border and padding, which the percentages are of:
+   without it the outer two drift in from the column they belong to. Behind the
+   table (z-index 0, and the table comes later in the DOM) — it is a back wall. */
+.room.plenary .room-door { z-index:0; transform:translateX(-50%); }
+.room.plenary .room-door[data-to="room-a"] { left:calc(16.667% - 13px); }
+.room.plenary .room-door[data-to="room-b"] { left:50%; }
+.room.plenary .room-door[data-to="room-c"] { left:calc(83.333% + 13px); }
 .room-door .door-hole { position:absolute; inset:0; border:2px solid #6b5a3e; border-bottom:0; border-radius:3px 3px 0 0; background:linear-gradient(#0c0817,#221a3c); transition:box-shadow .3s ease; }
 .room-door .door-panel { position:absolute; inset:0; border:2px solid #6b5a3e; border-radius:3px 3px 0 0; background:linear-gradient(#8a6647,#6b5138); box-shadow:inset 0 0 0 2px #ffffff12; transform-origin:left center; transition:transform .32s ease; }
 /* the knob, on the swinging edge */

@@ -18,9 +18,10 @@ const DELAYS = {
   done: 500, kicked: 900, room_closed: 850, session_closed: 900,
 };
 
-// A room change is a walk, not a teleport: the mover crosses the stage on foot
-// and only lands in the new room's cast when they reach its door. The door
-// stays open a moment longer so you see it shut behind them.
+// A room change is a walk, not a teleport: the mover crosses the room on foot,
+// leaves by the door that goes where they are going, and only lands in the new
+// room's cast once they are through it. Both doors stay open a moment longer so
+// you see them shut behind them.
 const WALK_MS = 1150;
 const DOOR_LINGER = 320;
 
