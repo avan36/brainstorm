@@ -18,12 +18,13 @@ const DELAYS = {
   done: 500, kicked: 900, room_closed: 850, session_closed: 900,
 };
 
-// A room change is a walk, not a teleport: the mover crosses the room on foot,
-// leaves by the door that goes where they are going, and only lands in the new
-// room's cast once they are through it. Both doors stay open a moment longer so
-// you see them shut behind them.
-const WALK_MS = 1150;
-const DOOR_LINGER = 320;
+// A room change is a walk at both ends, not a teleport: the mover crosses the
+// room on foot and leaves by the door that goes where they are going, then
+// walks in from the far side of that door to the spot they take — which, coming
+// back to the plenary, is the spot they left, since a room's cast keeps its
+// order. Both doors stay lit for the whole trip, so you see them shut as they
+// arrive. WALK_MS is one leg of that, and is also hardcoded in `.walker`.
+const WALK_MS = 700;
 
 // How far the network is allowed to run ahead of the stage before the reader
 // waits. Playing back live means what you are watching stays roughly where the
@@ -184,17 +185,25 @@ export default function App() {
     delete pumps.current[room];
   }
 
-  // Walk `movers` across the stage and into `room`. They only join that room's
-  // cast when they get there; until then their old seat is held empty.
-  function walkTo(movers, room) {
+  // Walk `movers` across the stage and into `room`, `from` saying which room
+  // each of them set off from. They only join the new room's cast when they are
+  // through the door; until then their old seat is held empty, and from there
+  // they still have the walk from the door to their spot to make.
+  function walkTo(movers, room, from) {
     const moving = new Set(movers.map(agent => agent.id));
     const arrive = () => setCrew(current => current.map(agent => moving.has(agent.id) ? { ...agent, room } : agent));
     if (STILL) { arrive(); return; }
-    const move = { id: id(), room, agents: movers };
+    const move = { id: id(), room, from, agents: movers };
     setMoves(current => [...current, move]);
     moveTimers.current.push(
-      window.setTimeout(arrive, WALK_MS),
-      window.setTimeout(() => setMoves(current => current.filter(other => other.id !== move.id)), WALK_MS + DOOR_LINGER),
+      // Joining the cast and setting off from the door are one state change, so
+      // the second leg is measured against the seat they are about to stand in
+      // rather than the layout they interrupted.
+      window.setTimeout(() => {
+        arrive();
+        setMoves(current => current.map(other => other.id === move.id ? { ...other, arriving: true } : other));
+      }, WALK_MS),
+      window.setTimeout(() => setMoves(current => current.filter(other => other.id !== move.id)), WALK_MS * 2),
     );
   }
 
@@ -260,8 +269,11 @@ export default function App() {
           .map(name => byName[name])
           .filter(mover => mover && rooms.current[mover.id] !== event.room);
         if (movers.length) {
+          // Where each of them is walking from, read before it is overwritten:
+          // it decides which door of the new room they come in by.
+          const from = Object.fromEntries(movers.map(mover => [mover.id, rooms.current[mover.id]]));
           for (const mover of movers) rooms.current[mover.id] = event.room;
-          walkTo(movers, event.room);
+          walkTo(movers, event.room, from);
         }
         addEntry({ type: 'action', text: `🚪 ${event.agent} ${event.kind === 'joined' ? 'heads to' : 'returns to'} ${room}`, ...at });
         if (event.kind === 'joined' && event.room !== 'plenary') {

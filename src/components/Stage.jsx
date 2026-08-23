@@ -25,6 +25,10 @@ const DOORS = {
 // hops in the fiction, so both ends use their door onto the plenary.
 const exitDoor = (from, to) => (from === 'plenary' ? to : 'plenary');
 
+// A move is walked in two legs — out to the door, then in from the door on the
+// far side — and each leg is measured once, so they are keyed apart.
+const legOf = move => move.arriving ? `${move.id}:in` : move.id;
+
 // How long somebody has to be the only person in a room before they admit it.
 // Room splits resolve in one round, so a shorter dwell just flashes the bubble
 // at people who were briefly alone in passing.
@@ -108,34 +112,39 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
     });
   }, [note?.id]);
 
-  // Somebody changing rooms walks out. Measured the same way as the note: off
-  // the DOM, from where they are standing now to the door of the room they are
-  // standing in that leads where they are going. App.jsx only moves them into
-  // the new room once the walk is over, so the sprite we hide here — and the
-  // room we read off the DOM — is still their old seat while this runs.
+  // Somebody changing rooms walks out, then walks in. Measured the same way as
+  // the note: off the DOM, between where they are standing and the door of the
+  // room they are standing in — the one leading where they are going on the way
+  // out, the one they just came through on the way in. Either way the sprite we
+  // hide is the seat they are not standing in yet, and the walk in ends on the
+  // spot the new room's layout gives them, which for somebody coming back to
+  // the plenary is the spot they left.
   useLayoutEffect(() => {
     const root = stage.current;
-    const live = new Set(moves.map(move => move.id));
-    setWalkers(current => current.filter(walker => live.has(walker.move)));
+    const live = new Set(moves.map(legOf));
+    setWalkers(current => current.filter(walker => live.has(walker.leg)));
     if (!root) return;
-    const fresh = moves.filter(move => !measured.current.has(move.id));
+    const fresh = moves.filter(move => !measured.current.has(legOf(move)));
     if (!fresh.length) return;
     const base = root.getBoundingClientRect();
     const made = [];
     for (const move of fresh) {
-      measured.current.add(move.id);
+      const leg = legOf(move);
+      measured.current.add(leg);
       move.agents.forEach((agent, index) => {
-        const from = root.querySelector(`[data-agent="${agent.id}"] .sprite-wrap`);
-        if (!from) return;
+        const seat = root.querySelector(`[data-agent="${agent.id}"] .sprite-wrap`);
+        if (!seat) return;
         // A batch can set off from different rooms, so the door is per walker.
-        const here = from.closest('[data-room]')?.dataset.room;
-        const door = root.querySelector(`[data-room="${here}"] .room-door[data-to="${exitDoor(here, move.room)}"]`);
+        const here = seat.closest('[data-room]')?.dataset.room;
+        const there = move.arriving ? move.from[agent.id] : move.room;
+        const door = root.querySelector(`[data-room="${here}"] .room-door[data-to="${exitDoor(here, there)}"]`);
         if (!door) return;
-        const end = door.getBoundingClientRect();
-        const start = from.getBoundingClientRect();
+        const seatBox = seat.getBoundingClientRect();
+        const doorBox = door.getBoundingClientRect();
+        const [start, end] = move.arriving ? [doorBox, seatBox] : [seatBox, doorBox];
         made.push({
-          id: `${move.id}-${agent.id}`,
-          move: move.id,
+          id: `${leg}-${agent.id}`,
+          leg,
           sprite: agent.sprite,
           // Feet, not heads: everyone walks along the floor they were standing on.
           left: start.left - base.left + root.scrollLeft + start.width / 2,
@@ -143,7 +152,7 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
           dx: end.left + end.width / 2 - (start.left + start.width / 2),
           dy: end.bottom - start.bottom,
           // Walking in a group, they file through the door rather than merging.
-          delay: index * 130,
+          delay: index * 90,
           flip: end.left + end.width / 2 < start.left + start.width / 2,
         });
       });
@@ -152,12 +161,13 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
   }, [moves]);
 
   // Both ends of a walk light up: the door the movers leave by and the one they
-  // come in through. Their room only changes when they arrive, so `crew` still
-  // says where each of them set off from.
+  // come in through. The move remembers where each of them set off from, so the
+  // pair stays open for the whole trip — including the walk in, which is
+  // happening after their room has already changed.
   const busy = new Set();
   for (const move of moves) {
     for (const mover of move.agents) {
-      const from = crew.find(agent => agent.id === mover.id)?.room;
+      const from = move.from[mover.id];
       if (!from || from === move.room) continue;
       busy.add(`${from}>${exitDoor(from, move.room)}`);
       busy.add(`${move.room}>${exitDoor(move.room, from)}`);
@@ -210,8 +220,9 @@ export default function Stage({ crew, speakers, bubbles, moves, focusRoom, onFoc
               speaking={speakers[roomId] === agent.id}
               bubble={bubbles[roomId]?.agent === agent.id ? bubbles[roomId] : null}
               thought={lonely.includes(agent.id) ? 'I feel lonely…' : null}
-              // Their seat is held while the walking version of them is out.
-              away={moves.some(move => move.room !== roomId && move.agents.some(mover => mover.id === agent.id))}
+              // Their seat is held while the walking version of them is out —
+              // first the one they left, then the one they are walking back to.
+              away={moves.some(move => move.agents.some(mover => mover.id === agent.id))}
             />)}
           </div>
         </div>;
