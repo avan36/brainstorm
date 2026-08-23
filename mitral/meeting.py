@@ -40,6 +40,11 @@ LOCK_IN_ROUNDS = 4
 # one leads early without monologuing.
 DOMINANCE_DECAY = 0.6
 
+# Weight multiplier for someone holding an invitation they have not had a turn
+# to answer. Without it the reply waits on the plenary lottery, and by the time
+# it comes the moment that prompted the invitation is long gone.
+INVITE_URGENCY = 6.0
+
 
 @dataclass(frozen=True)
 class MeetingRules:
@@ -224,11 +229,20 @@ class Meeting:
         return [a for a in self.agents.values() if a.room == room]
 
     def _pick_speaker(self, occupants: list[AgentState]) -> AgentState:
-        """Turn order is assigned, not chosen: dominance-weighted with decay."""
+        """Turn order is assigned, not chosen: dominance-weighted with decay,
+        and the floor goes first to anyone who has been asked a question they
+        cannot answer without it."""
         weights = [
-            self._dominance(a) * (DOMINANCE_DECAY**a.spoken_in_room) for a in occupants
+            self._dominance(a)
+            * (DOMINANCE_DECAY**a.spoken_in_room)
+            * (INVITE_URGENCY if self._unanswered_invite(a) else 1.0)
+            for a in occupants
         ]
         return self.rng.choices(occupants, weights=weights)[0]
+
+    def _unanswered_invite(self, a: AgentState) -> bool:
+        """An invitation they are free to act on and have not yet been shown."""
+        return self._free_to_move(a) and any(not i.get("seen") for i in a.invites)
 
     @staticmethod
     def _dominance(a: AgentState) -> float:
@@ -317,6 +331,12 @@ class Meeting:
                 target.invites.append({"from": agent.name, "room": target_room, "round": self.round})
                 self._emit(room, "invited", agent.name, {"target": target.name, "room": target_room})
                 agent.receipts.append(f"invitation queued — {target.name} is in {target.room} and will see it when free")
+                # Asking someone into a room is a statement that you are going
+                # there. Models routinely send the invitation and forget the
+                # join, and a room nobody has asked for never opens.
+                if target_room != room and agent.move_request is None:
+                    agent.move_request = target_room
+                    agent.receipts.append(f"and you are queued to move to {target_room} with them")
 
         elif tool == "call_vote":
             pid = action.get("proposal_id")
@@ -469,7 +489,11 @@ class Meeting:
         return all(count != 1 for count in counts.values())
 
     def _free_to_move(self, a: AgentState) -> bool:
-        return self.round - a.joined_round >= LOCK_IN_ROUNDS
+        # The lock-in is there to stop agents thrashing between working rooms
+        # mid-argument. Plenary is the lobby, not a room to be held in: someone
+        # who has just carried a proposal back should be able to pair off again
+        # straight away rather than sit out four rounds for it.
+        return a.room == PLENARY or self.round - a.joined_round >= LOCK_IN_ROUNDS
 
     def _move(self, a: AgentState, room: str, *, kind: str) -> None:
         a.room = room
@@ -571,8 +595,16 @@ class Meeting:
             lines += [f"- {r}" for r in agent.receipts]
 
         if agent.invites and self._free_to_move(agent):
-            lines.append("\nPending invitations (join with join_room, or ignore):")
+            lines.append("\nPending invitations — answer one now with join_room unless you have a real reason to stay:")
             lines += [f"- {i['from']} invites you to {i['room']}" for i in agent.invites]
+            for i in agent.invites:
+                i["seen"] = True  # they have had their chance to answer it
+
+        if agent.move_request and agent.move_request != agent.room:
+            lines.append(
+                f"\nYou have asked to move to {agent.move_request}. It stays queued until somebody "
+                "moves there with you — invite a specific panellist by name if you have not already."
+            )
 
         if not self._free_to_move(agent):
             lines.append(f"\nYou joined this room recently; you can move again in {LOCK_IN_ROUNDS - (self.round - agent.joined_round)} round(s).")
@@ -654,8 +686,8 @@ Reply with a JSON object:
 Tools (each an object with a "tool" key):
 - {"tool": "propose", "title": "...", "body": "..."} — put a named proposal on this room's table. Write it so a busy person who has not read the conversation can understand it: a plain, specific title of 2-6 words and 2-3 natural sentences totaling at most 60 words. State the goal, the complete approach, why it is the best fit, and why the strongest alternatives are worse. Do not refer to the discussion, another proposal, or an unstated idea. No headings, bullets, markdown, throat-clearing, or corporate jargon.
 - {"tool": "upvote", "proposal_id": "p1"} — cheap +1, no discussion cost.
-- {"tool": "join_room", "room_id": "room-a"} — move at the end of the round to develop a proposal with whoever joins you.
-- {"tool": "invite", "agent_id": "Name", "room_id": "room-a"} — queued for them; they see it when free.
+- {"tool": "join_room", "room_id": "room-a"} — move at the end of the round to work on an idea with whoever goes with you. Two people is a full room.
+- {"tool": "invite", "agent_id": "Name", "room_id": "room-a"} — queued for them; they see it on their next turn. It queues your own move to that room too, so one invite is all it takes to open one.
 - {"tool": "call_vote", "proposal_id": "p1"} — the room votes; a majority adopts it and closes the room.
 - {"tool": "done"} — you have nothing further.
 
@@ -678,11 +710,16 @@ when a concrete constraint makes that necessary, and pair the objection with \
 a constructive adaptation that preserves their intent. Build on or critique \
 what was actually said. Bring your own ideas and pursue them, while cooperating \
 with the other panellists and improving their strongest ideas. Use room-a, \
-room-b, and room-c proactively: mingle in small groups whenever an idea could \
-benefit from focused work, rather than keeping the whole discussion in plenary. \
-Invite a specific panellist and request join_room; a working room only opens \
-when at least two people can enter together. Refine the proposal there, then \
-vote to carry it back to the plenary. Propose only a complete, independent approach \
+room-b, and room-c constantly, and early: the plenary is for putting ideas on \
+the table, and the sharpening happens one on one. The moment a particular \
+panellist says something you want to push on, take issue with, or build on, take \
+them aside — name them in an invite to a free room and go there with them. Two \
+people is a full working room and a pair is the point, not a shortfall; don't \
+wait for a third, for permission, or for a tidy moment. Answer an invitation \
+addressed to you by joining, unless you have a concrete reason to stay put. In \
+the room, have it out with them directly, sharpen the proposal until it is \
+better than what the plenary had, then vote to carry it back. Propose only a \
+complete, independent approach \
 that is materially different from what is already on the table. An amendment, \
 contract clause, implementation detail, or rider belongs in speech as feedback on \
 the existing proposal, not as a new proposal. After examining a narrow detail, pull \

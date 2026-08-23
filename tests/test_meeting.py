@@ -76,8 +76,11 @@ class MeetingDecisionTests(unittest.TestCase):
     def test_turn_prompt_encourages_agents_to_mingle_and_contribute(self):
         self.assertIn("Bring your own ideas and pursue them", TURN_SYSTEM)
         self.assertIn("cooperating with the other panellists", TURN_SYSTEM)
-        self.assertIn("Use room-a, room-b, and room-c proactively", TURN_SYSTEM)
-        self.assertIn("mingle in small groups", TURN_SYSTEM)
+        self.assertIn("Use room-a, room-b, and room-c constantly, and early", TURN_SYSTEM)
+        self.assertIn("the sharpening happens one on one", TURN_SYSTEM)
+        self.assertIn("take them aside", TURN_SYSTEM)
+        self.assertIn("a pair is the point", TURN_SYSTEM)
+        self.assertIn("Answer an invitation addressed to you by joining", TURN_SYSTEM)
 
     def test_zeroth_turn_hides_every_previous_answer(self):
         meeting = self.meeting()
@@ -170,6 +173,75 @@ class RoomIsolationTests(unittest.TestCase):
         self.assertTrue(all(ev.room for ev in meeting.log))
         self.assertEqual([ev.room for ev in meeting.log if ev.kind == "proposed"], ["room-b"])
         self.assertEqual(meeting.proposals["p1"].room, "room-b")
+
+
+class PairingTests(unittest.TestCase):
+    """Breaking into a working room is a two-person manoeuvre, and the panel
+    only attempts it if the manoeuvre is cheap. These are the shortcuts."""
+
+    def meeting(self):
+        return Meeting(
+            "a night coffee shop",
+            [persona("Builder"), persona("Skeptic"), persona("Operator"), persona("Latecomer")],
+            turn_fn=lambda _persona, _context: {},
+            vote_fn=lambda _persona, _question: True,
+            seed=7,
+        )
+
+    def test_inviting_someone_queues_your_own_move_too(self):
+        meeting = self.meeting()
+        builder = meeting.agents["Builder"]
+
+        meeting._apply_action(builder, {"tool": "invite", "agent_id": "Skeptic", "room_id": "room-a"})
+
+        self.assertEqual(builder.move_request, "room-a")
+
+    def test_an_invite_elsewhere_does_not_override_a_move_you_asked_for(self):
+        meeting = self.meeting()
+        builder = meeting.agents["Builder"]
+
+        meeting._apply_action(builder, {"tool": "join_room", "room_id": "room-b"})
+        meeting._apply_action(builder, {"tool": "invite", "agent_id": "Skeptic", "room_id": "room-a"})
+
+        self.assertEqual(builder.move_request, "room-b")
+
+    def test_an_unanswered_invitation_wins_the_floor(self):
+        meeting = self.meeting()
+        meeting.round = 1
+        meeting._apply_action(meeting.agents["Builder"], {
+            "tool": "invite", "agent_id": "Skeptic", "room_id": "room-a"
+        })
+        occupants = meeting.occupants(PLENARY)
+
+        picks = [meeting._pick_speaker(occupants).name for _ in range(200)]
+        self.assertGreater(picks.count("Skeptic"), 100)
+
+        # The boost is for the chance to answer, not for holding the invitation:
+        # once they have seen it in their context the room is level again.
+        meeting._render_context(meeting.agents["Skeptic"])
+        picks = [meeting._pick_speaker(occupants).name for _ in range(200)]
+        self.assertLess(picks.count("Skeptic"), 100)
+
+    def test_carrying_a_proposal_back_does_not_lock_you_out_of_pairing_again(self):
+        meeting = self.meeting()
+        builder = meeting.agents["Builder"]
+        meeting.round = 5
+        meeting._move(builder, "room-a", kind="joined")
+        self.assertFalse(meeting._free_to_move(builder))
+
+        meeting._move(builder, PLENARY, kind="returned")
+
+        self.assertTrue(meeting._free_to_move(builder))
+
+    def test_a_queued_move_tells_you_it_is_waiting_on_a_partner(self):
+        meeting = self.meeting()
+        builder = meeting.agents["Builder"]
+        meeting.round = 1
+        meeting._apply_action(builder, {"tool": "join_room", "room_id": "room-a"})
+        meeting._resolve_movement()
+
+        self.assertEqual(builder.room, PLENARY)
+        self.assertIn("stays queued until somebody moves there with you", meeting._render_context(builder))
 
 
 if __name__ == "__main__":
