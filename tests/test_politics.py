@@ -76,12 +76,13 @@ class SlowerDecisionTests(unittest.TestCase):
         self.assertIn("cool off", builder.receipts[-1])
 
     def test_a_simple_majority_no_longer_adopts(self):
-        # Two of four said yes: enough under the ordinary rules, short of the
-        # whole room politics asks for.
+        # Two of the three entitled to vote said yes — the Builder authored it
+        # and so is not one of them. A majority under the ordinary rules, short
+        # of the whole room politics asks for.
         four = [*CAST, persona("Chair")]
         m = Meeting(
             "a night coffee shop", four,
-            turn_fn=lambda _p, _c: {}, vote_fn=lambda p, _q: p.name in ("Builder", "Skeptic"),
+            turn_fn=lambda _p, _c: {}, vote_fn=lambda p, _q: p.name in ("Skeptic", "Operator"),
             working_rooms=False, rules=RULES,
         )
         m.round = RULES.earliest_vote_round

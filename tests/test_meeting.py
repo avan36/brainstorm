@@ -47,7 +47,7 @@ class MeetingDecisionTests(unittest.TestCase):
 
         meeting._resolve_votes()
 
-        self.assertEqual(len(questions), 3)  # the caller votes too, like anyone else
+        self.assertEqual(len(questions), 2)  # everyone but the author, who abstains
         self.assertIn('p2 "Shadow a nurse"', questions[0])
 
     def test_proposal_prompt_keeps_board_copy_concise(self):
