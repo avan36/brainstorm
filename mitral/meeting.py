@@ -401,12 +401,12 @@ class Meeting:
             target = self.agents[motion["target"]]
             if target.room != room:
                 continue
-            voters = [a for a in self.occupants(room) if a.name not in (motion["target"], motion["caller"])]
+            voters = [a for a in self.occupants(room) if a.name != motion["target"]]
             question = (
                 f"{motion['caller']} moves to kick {motion['target']} from {room}. "
                 f"Reason: {motion['reason'] or 'none given'}. Kick them?"
             )
-            yes = 1 + sum(1 for v in voters if self._safe_vote(v, question))  # caller is a yes
+            yes = sum(1 for v in voters if self._safe_vote(v, question))
             # Nobody votes on their own removal, so the electorate is the room
             # minus the target — otherwise a unanimity rule makes kicks impossible.
             if self.rules.carries(yes, len(self.occupants(room)) - 1):
@@ -419,7 +419,6 @@ class Meeting:
             if p is None or p.room != room:
                 continue
             occupants = self.occupants(room)
-            voters = [a for a in occupants if a.name != motion["caller"]]
             alternatives = [
                 other for other in self.proposals.values()
                 if other.room == room and other.id != p.id
@@ -435,7 +434,12 @@ class Meeting:
             )
             if self.rules.vote_margin >= 1.0:
                 question += "\nThis room adopts only by unanimity: your no alone sinks it."
-            yes = 1 + sum(1 for v in voters if self._safe_vote(v, question))
+            # The caller is polled like everybody else rather than counted as an
+            # automatic yes. Calling a vote is a procedural move, not a promise:
+            # their ballot is as private as the rest until the tally lands, and
+            # somebody who put a motion up and then quietly failed to back it is
+            # a thing that happens in rooms.
+            yes = sum(1 for v in occupants if self._safe_vote(v, question))
             if self.rules.carries(yes, len(occupants)):
                 self._emit(room, "vote_passed", motion["caller"], {"proposal_id": p.id, "yes": yes, "of": len(occupants)})
                 self._close_room(room, winner=p)
