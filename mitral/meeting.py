@@ -149,6 +149,7 @@ class Meeting:
         turn_fn: TurnFn,
         vote_fn: VoteFn,
         seed: int | None = None,
+        brief: str | None = None,
         working_rooms: bool = True,
         room_turn_cap: int = 18,
         total_turn_cap: int = 80,
@@ -159,6 +160,10 @@ class Meeting:
         if len(cast) < 2:
             raise ValueError("a meeting needs at least two panellists")
         self.topic = topic
+        # A pre-rendered document block (see `mitral.brief.render`) or None. It
+        # arrives as a plain string on purpose: the orchestrator shows the panel
+        # a brief without ever learning that a PDF exists.
+        self.brief = brief
         self.rng = random.Random(seed)
         self.turn_fn = turn_fn
         self.vote_fn = vote_fn
@@ -637,6 +642,7 @@ class Meeting:
         if self.zeroth_turn:
             return "\n".join([
                 f"Topic: {self.topic}",
+                *self._brief_block(),
                 "",
                 "This is the zeroth turn: independent ideation before discussion begins.",
                 "You cannot see any other panellist's answer yet, even if they have already responded.",
@@ -647,7 +653,11 @@ class Meeting:
             ])
 
         visible = [ev for ev in self.log if ev.room == agent.room_at(ev.seq)]
-        lines = [f"Topic: {self.topic}", "", f"You are in {agent.room}."]
+        # The brief goes in every turn, not just the first. An agent's context is
+        # rebuilt from scratch each time and the log window is only the last 30
+        # events, so a document mentioned once scrolls out of the room's memory
+        # and they go back to arguing about the topic in the abstract.
+        lines = [f"Topic: {self.topic}", *self._brief_block(), "", f"You are in {agent.room}."]
         occupants = [a.name for a in self.occupants(agent.room) if a.name != agent.name]
         lines.append(f"Also here: {', '.join(occupants) if occupants else 'nobody'}.")
         others = [a for a in self.agents.values() if a.room != agent.room]
@@ -705,6 +715,11 @@ class Meeting:
 
         lines.append("\nIt is your turn. Reply with your JSON turn.")
         return "\n".join(lines)
+
+    def _brief_block(self) -> list[str]:
+        """The uploaded document, or nothing at all. A run without a brief must
+        leave no trace of one in the prompt."""
+        return ["", self.brief] if self.brief else []
 
     def _standing_orders(self, room: str) -> str:
         """What it currently takes to get something adopted here.

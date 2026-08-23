@@ -244,9 +244,20 @@ def _system(mode: str) -> str:
     return POLITICS_SYSTEM if mode == POLITICS else GROUNDED_SYSTEM
 
 
-def _prompt(t: Traits, topic: str, existing: list[Persona]) -> str:
-    lines = [
-        f"The panel is brainstorming: {topic}",
+def _prompt(t: Traits, topic: str, existing: list[Persona], brief: str | None = None) -> str:
+    lines = [f"The panel is brainstorming: {topic}"]
+    if brief:
+        # Cast for the document, not just the sentence above it. Without this a
+        # PDF about hospital rostering gets a panel assembled for the one-line
+        # topic, and nobody in the room is credible on what they're reviewing.
+        lines += [
+            "",
+            brief,
+            "",
+            "This panellist has to be worth having in the room for that document: "
+            "credible on its subject matter, and bringing a perspective it needs.",
+        ]
+    lines += [
         "",
         "Build a panellist with these traits:",
         f"- Thinks by being {t.cognition}: {t.cognition_desc}",
@@ -320,10 +331,11 @@ def _collides(p: Persona, cast: list[Persona]) -> str | None:
 
 
 def _write_persona(
-    traits: Traits, topic: str, cast: list[Persona], seed: int | None, mode: str
+    traits: Traits, topic: str, cast: list[Persona], seed: int | None, mode: str,
+    brief: str | None = None,
 ) -> Persona:
     """One panellist who isn't a copy of anyone already in the room."""
-    prompt = _prompt(traits, topic, cast)
+    prompt = _prompt(traits, topic, cast, brief)
     person: Persona | None = None
     for _ in range(3):
         data = complete_json(_system(mode), prompt, seed=seed, model=FAST_MODEL)
@@ -351,31 +363,34 @@ def _write_persona(
 
 
 def generate_cast(
-    topic: str, n: int = 5, seed: int | None = None, mode: str = "grounded"
+    topic: str, n: int = 5, seed: int | None = None, mode: str = "grounded",
+    brief: str | None = None,
 ) -> list[Persona]:
     """Generate n personalities, sequentially so each can differentiate itself."""
-    return list(generate_cast_iter(topic, n, seed, mode))
+    return list(generate_cast_iter(topic, n, seed, mode, brief))
 
 
 def generate_cast_iter(
-    topic: str, n: int = 5, seed: int | None = None, mode: str = "grounded"
+    topic: str, n: int = 5, seed: int | None = None, mode: str = "grounded",
+    brief: str | None = None,
 ):
     """Yield personalities as soon as each sequential model call finishes."""
     rng = random.Random(seed)
     cast: list[Persona] = []
     for traits in sample_traits(n, rng, mode):
-        person = _write_persona(traits, topic, cast, seed, mode)
+        person = _write_persona(traits, topic, cast, seed, mode, brief)
         cast.append(person)
         yield person
 
 
 def add_panellist(
-    topic: str, cast: list[Persona], seed: int | None = None, mode: str = "grounded"
+    topic: str, cast: list[Persona], seed: int | None = None, mode: str = "grounded",
+    brief: str | None = None,
 ) -> Persona:
     """One more panellist for a panel that's already running."""
     rng = random.Random(seed)
     traits = sample_traits(1, rng, mode, used=[p.traits for p in cast])[0]
-    return _write_persona(traits, topic, cast, seed, mode)
+    return _write_persona(traits, topic, cast, seed, mode, brief)
 
 
 class Pitch(BaseModel):
@@ -531,11 +546,16 @@ build on it — do not just acknowledge it and promise to consider it later.
 Return JSON with exactly one key: text."""
 
 
-def reply(p: Persona, topic: str, message: str, seed: int | None = None) -> str:
+def reply(
+    p: Persona, topic: str, message: str, seed: int | None = None, brief: str | None = None
+) -> str:
     """One panellist's answer to something a human said in the room."""
     t = p.traits
     prompt = "\n".join([
         f"Topic: {topic}",
+        # A reply is one call, so the whole brief goes in: half of what a human
+        # interrupts to ask is "what does the document actually say about X".
+        *(["", brief] if brief else []),
         "",
         f"You are {p.name} — {p.tagline}.",
         p.bio,

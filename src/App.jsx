@@ -46,6 +46,11 @@ export default function App() {
   const [panellists, setPanellists] = useState(4);
   const [mode, setMode] = useState('grounded');
   const [depth, setDepth] = useState('deep');
+  // The uploaded PDF the panel reviews, as /api/brief returned it, or null.
+  // Kept here rather than in Setup because it has to survive into the run and
+  // ride along with every later call — refinement rounds and interjections
+  // included, or the panel forgets what it was reading halfway through.
+  const [brief, setBrief] = useState(null);
   const [crew, setCrew] = useState([]);
   const [phase, setPhase] = useState('setup'); // setup | casting | running
   const [entries, setEntries] = useState([]);
@@ -132,7 +137,7 @@ export default function App() {
     let data;
     try {
       const meetingTopic = refinement ? `${cleanTopic}\n\n${refinement}` : cleanTopic;
-      data = await streamMeeting(meetingTopic, { panellists, mode, depth, cast: existingCast }, {
+      data = await streamMeeting(meetingTopic, { panellists, mode, depth, cast: existingCast, brief }, {
         meta: update => {
           streamId.current = update.id;
           setConnectionStatus(update.engine === 'llm' ? 'online' : 'offline');
@@ -351,6 +356,9 @@ export default function App() {
   function transcriptText(visibleEntries) {
     const lines = [
       `TOPIC: ${topic}`,
+      // Without this a pasted log reads as a panel citing a document that
+      // isn't in it — half the argument is about pages the reader can't see.
+      ...(brief ? [`BRIEF: ${brief.filename} (${brief.pages} page(s) read${brief.truncated ? ', trimmed' : ''})`] : []),
       `MODE: ${mode} · ${crew.length} panellists · ${connectionStatus}`,
       focusRoom ? `ROOM: ${roomLabel(focusRoom)} only` : 'ROOM: all rooms',
       '',
@@ -416,7 +424,7 @@ export default function App() {
     setSpeakers(current => ({ ...current, [responder.room]: responder.id }));
     setBubbles(current => ({ ...current, [responder.room]: { agent: responder.id, text: '…', type: 'speech' } }));
     try {
-      const { text: answer } = await replyAs(topic, responder.persona, text.replace(/^@\w+\s*/, ''));
+      const { text: answer } = await replyAs(topic, responder.persona, text.replace(/^@\w+\s*/, ''), brief);
       setBubbles(current => ({ ...current, [responder.room]: { agent: responder.id, text: answer, type: 'speech' } }));
       addEntry({ who: responder.name, text: answer, ...at, color: responder.color });
     } catch (exception) {
@@ -504,7 +512,10 @@ export default function App() {
     if (streamId.current) stopMeeting(streamId.current).catch(() => {});
     streamId.current = null;
     window.clearTimeout(noteTimer.current); setNote(null); setStageFull(false); clearMoves();
-    setTopic(current => randomTopic(current)); setPhase('setup'); setSpeakers({}); setBubbles({});
+    // The brief goes with it: this hands back a blank setup screen with a fresh
+    // suggested topic, and a document left attached to that belongs to nothing.
+    setTopic(current => randomTopic(current)); setBrief(null);
+    setPhase('setup'); setSpeakers({}); setBubbles({});
   }
 
   return <>
@@ -513,9 +524,9 @@ export default function App() {
         <div className="logo">BRAINSTORM STAGE<span>_</span></div>
         <p>One stage, many ways of thinking.</p>
       </header>
-      {phase === 'setup' && <Setup {...{ topic, setTopic, panellists, setPanellists, mode, setMode, depth, setDepth, start, error }} />}
+      {phase === 'setup' && <Setup {...{ topic, setTopic, panellists, setPanellists, mode, setMode, depth, setDepth, brief, setBrief, start, error }} />}
       {phase === 'running' && <main className="session">
-        <div className="topic-chip"><small>TOPIC</small>{topic}<span className={`api-state ${connectionStatus === 'online' && !stopped ? 'connected' : ''}`}>{stopped ? 'offline' : connectionStatus}</span></div>
+        <div className="topic-chip"><small>TOPIC</small>{topic}{brief && <span className="brief-tag" title={`${brief.filename} — the panel is reviewing this`}>📄 {brief.filename}</span>}<span className={`api-state ${connectionStatus === 'online' && !stopped ? 'connected' : ''}`}>{stopped ? 'offline' : connectionStatus}</span></div>
         <div ref={workspace} className={`workspace ${chatExpanded ? 'chat-expanded' : ''} ${stageFull ? 'fullscreen' : ''}`} style={{ '--chat-width': `${chatWidth}px` }}>
           <Stage crew={crew} speakers={speakers} bubbles={bubbles} moves={moves} scenes={scenes} focusRoom={focusRoom} onFocusRoom={setFocusRoom} note={note} fullscreen={stageFull} onToggleFullscreen={() => { setChatExpanded(false); setStageFull(current => !current); }} />
           <div className="chat-resizer" role="separator" aria-label="Resize chat" aria-orientation="vertical" tabIndex="0" onPointerDown={resizeChat} onKeyDown={resizeChatWithKeyboard} />

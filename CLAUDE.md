@@ -39,8 +39,14 @@ python -m mitral.personality "a coffee shop that's only open at night" -n 5 --pi
 change is to the sampler rather than the prompts. `--seed N` makes a cast reproducible,
 `--mode wild|grounded`, `--json` for raw output.
 
-There is no test suite and no linter configured. There is no `vite.config.js` — Vite
-runs on defaults with `@vitejs/plugin-react` auto-detected.
+Tests are stdlib `unittest`, no linter configured:
+
+```bash
+python -m unittest tests.test_meeting tests.test_personality tests.test_politics tests.test_brief
+```
+
+They run with **no API calls** — every one injects its own `turn_fn`/`vote_fn`. There is
+no `vite.config.js` — Vite runs on defaults with `@vitejs/plugin-react` auto-detected.
 
 ## Architecture
 
@@ -53,6 +59,9 @@ Three layers, each one file deep:
   models — `MODEL` for deliberation, `FAST_MODEL` for persona writing — both Haiku by
   default, so the split only matters if you point one at something bigger.
 - `mitral/personality.py` — all the generation logic and prompts, plus a CLI. No HTTP.
+- `mitral/brief.py` — the *only* place that touches PDF bytes. Everything downstream
+  sees a `Brief` (text plus provenance) or a pre-rendered string, so the orchestrator
+  never learns what a page is. See "The uploaded brief" below.
 - `main.py` — FastAPI. Validation, CORS, error mapping, and the "stage furniture"
   (glyph/colour/id per agent) that the model doesn't produce.
 - `src/` — React. `api.js` is the only module that fetches; `App.jsx` holds all state
@@ -106,6 +115,38 @@ same way, and with `politics.py` deleted the pattern simply never matches.
 
 Exactly one panellist per run gets high `dominance`, otherwise the forceful archetype
 monologues.
+
+### The uploaded brief
+
+`POST /api/brief` takes a PDF, `mitral/brief.py` extracts the text, and the panel spends
+the meeting arguing over it. Nothing is stored server-side: the extracted text goes back
+to the browser and rides along with each later request, the same way `cast` already
+does — a cache would need a lifetime and an id nobody asked for. `MAX_CHARS` is therefore
+enforced both when reading and on the `Brief` model, so a hand-rolled POST can't push an
+unbounded prompt through.
+
+It reaches the panel by three routes, and the sizes differ on purpose:
+
+- **Casting** gets `excerpt()` (1.5k chars) — eight sequential calls that only need to
+  know what the document is about. Without it you get a panel assembled for the one-line
+  topic and nobody in the room is credible on what they're reviewing.
+- **Every turn** gets `render()` in full, in the agent's context. Not just the first
+  turn: context is rebuilt from scratch each time and the log window is only the last 30
+  events, so a document mentioned once scrolls out of the room's memory. This is what
+  the feature costs — the brief is multiplied by the turn cap on the invoice, which is
+  what `MAX_CHARS` is really sizing.
+- **`/api/reply`** gets `render()` too. Half of what a human interrupts to ask is what
+  the document actually says.
+
+Votes deliberately don't get it. A yes/no motion fires once per occupant per motion on
+`FAST_MODEL`, and the proposal text is the thing being decided.
+
+The instruction to argue with the document lives inside `render()`, not in
+`TURN_SYSTEM`, so a run without a brief carries no trace of the feature in its prompts —
+`Meeting` takes a plain string it never interprets, and `_brief_block()` returns nothing.
+
+A scanned PDF is refused rather than silently producing an empty brief; every rejection
+is a `ValueError` carrying a sentence the user can act on, which `main.py` maps to 422.
 
 ### Session flow
 
