@@ -396,7 +396,7 @@ class Meeting:
                 for other in alternatives
             ) or "- none"
             question = (
-                f'Vote to adopt proposal {p.id} "{p.title}" and close {room}.\n'
+                f'Vote to adopt proposal {p.id} "{p.title}" by {p.author} and close {room}.\n'
                 f'Candidate ({len(p.votes)} upvotes): {p.body}\n'
                 f'Alternatives still on the table:\n{comparison}'
             )

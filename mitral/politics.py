@@ -1,10 +1,13 @@
 """Politics mode: the same panel, but with a corridor.
 
 Everything that makes this mode different lives in this file. The orchestrator
-knows nothing about factions — it takes a `MeetingRules` and a `turn_fn`, and
-this module hands it a stiffer set of rules (so a decision has to be *built*,
-not just proposed) plus a turn function that gives each panellist a private note
-naming their rival, their ally, and what they actually want out of the meeting.
+knows nothing about factions — it takes a `MeetingRules`, a `turn_fn` and a
+`vote_fn`, and this module hands it a stiffer set of rules (so a decision has to
+be *built*, not just proposed) plus wrapped turn and vote functions that give
+each panellist a private note naming their rival, their ally, and what they
+actually want out of the meeting. Both are wrapped: an agent who spent five
+rounds refusing to back a rival and then votes for it on merit is the whole mode
+undone at the last step.
 
 The gossip is real rather than flavour text: an agent only ever sees events from
 rooms they were in, so what gets said about someone in room-b genuinely does not
@@ -62,6 +65,11 @@ AGENDAS = [
     "you owe {ally} a favour from the last project and you intend to settle it here",
     "you want to be visibly reasonable, because your position afterwards depends on it",
     "you want {rival} to need your vote at least once before this is over",
+    "you want the version that gets adopted to be one you rewrote, even if the name on it is not yours",
+    "you were overruled on exactly this last time and you are not going to be overruled twice",
+    "you want it on record that you warned them, so you are in no hurry to be persuaded",
+    "you want {rival} to have to ask you for something in front of everyone",
+    "you think the room is about to make an expensive mistake and you intend to make it expensive to make",
 ]
 
 # Getting something adopted here takes a bloc, a supermajority, a few rounds of
@@ -76,8 +84,10 @@ RULES = MeetingRules(
 
 # Politics burns turns on manoeuvring, so the same depth setting has to buy more
 # of them — otherwise the run hits its budget mid-negotiation and the cap picks
-# the winner, which is the one ending this mode should never have.
-TURN_STRETCH = 1.6
+# the winner, which is the one ending this mode should never have. Panellists who
+# make you pay for an upvote need longer to assemble a bloc than ones who hand
+# them out, so this buys more headroom than the rules alone would suggest.
+TURN_STRETCH = 1.9
 
 POLITICS_SYSTEM = """You invent members of a brainstorming panel that is also, \
 unmistakably, an organisation. These are competent colleagues with real \
@@ -156,8 +166,10 @@ def _brief(rel: dict[str, str]) -> str:
     lines = [
         "",
         "--- private note, for you only ---",
-        f"You and {rel['rival']} have been on opposite sides of something before. You are "
-        f"civil about it. You are also not going to hand them this one.",
+        f"You and {rel['rival']} have been on opposite sides of something before, and it was "
+        f"not settled. You are civil. You do not upvote them, you do not let one of their "
+        f"lines go unanswered, and when you engage with their idea you engage with its "
+        f"weakest part.",
     ]
     if rel["ally"]:
         lines.append(
@@ -168,19 +180,64 @@ def _brief(rel: dict[str, str]) -> str:
         f"What you actually want out of this meeting: {rel['agenda']}",
         "",
         "How that changes your turn:",
+        # The base turn prompt is written for a cooperative panel and pulls hard
+        # towards agreement. Politics has to say so out loud, or the note just
+        # decorates the same consensus the ordinary mode produces.
+        "- Whatever the general guidance says about cooperating and upvoting on merit: that "
+        "is not how anything gets adopted here. Merit is the argument you make in public. "
+        "The count is what decides it.",
+        "- Your default answer to somebody else's proposal is no. Not hostile, not rude — "
+        "just not yet. Say what it would take: a change, a carve-out, a guarantee about the "
+        "part you are responsible for. Make them pay for the yes.",
+        "- Upvotes are currency. Spend them on your own, on your ally's, and on people who "
+        "have already given you something. Never spend one just because an idea is fine.",
+        "- Disagree out loud, by name, on the substance. Name the person, name the specific "
+        "thing that is wrong with their idea, and say what you would need changed. No "
+        "compliment first. Never open with agreement you do not mean — no 'I love this', no "
+        "'building on that', no 'yes, and'. If you genuinely agree, agree in one clause and "
+        "spend the rest of the turn on your price.",
+        "- Someone will be wrong in a way that costs you. Say so plainly. A turn where you "
+        "improved somebody else's idea and asked for nothing is a turn you wasted.",
         "- Nothing gets adopted in this room on merit alone. It gets adopted because enough "
-        "people decided beforehand to back it. Do that work: sound people out, trade an "
-        "upvote for a change you want, ask for something in return.",
+        "people decided beforehand to back it. Do that work: sound people out in a working "
+        "room, trade an upvote for a change you want, ask for something in return.",
         "- What is said in a working room is not heard in plenary. In a small room with "
         "people you trust, say the candid thing about whoever is not there — their idea, "
         "their motives, what they are really protecting. In plenary, be diplomatic about "
-        "the same thought.",
-        "- Do not wave a vote through just because the idea is fine. If it is not yours and "
-        "you get nothing for it, say what would change your mind.",
+        "the same thought. The gap between the two is the point.",
         "- Never announce that you are being political, never use the word, and never "
         "describe your own manoeuvring out loud. Play it, do not narrate it.",
-        "- You still want a genuinely good answer. You want it on your terms and with your "
-        "fingerprints on it — that is the whole difference.",
+        "- You still want a genuinely good answer, and you will take a deal when the deal is "
+        "good. You want it on your terms and with your fingerprints on it — that is the "
+        "whole difference.",
+        "--- end of private note ---",
+    ])
+
+
+# What a voter is told on top of the motion. Without this, votes are the softest
+# point in the mode: `llm_vote` sees only the persona card and the proposal, so
+# every panellist scores it on merit alone and a rival's motion sails through
+# from a room that spent five rounds refusing to back it.
+def _vote_brief(rel: dict[str, str]) -> str:
+    lines = [
+        "",
+        "--- private note, for you only ---",
+        f"{rel['rival']} is the person here you have history with.",
+    ]
+    if rel["ally"]:
+        lines.append(f"{rel['ally']} is the person whose backing you rely on.")
+    return "\n".join(lines + [
+        f"What you want out of this meeting: {rel['agenda']}",
+        "",
+        "You are not scoring this out of ten. You are deciding whether the room adopting it "
+        "leaves you better off than the room carrying on without it.",
+        "- If it is your rival's, or adopting it hands them the win, vote no unless you were "
+        "paid for it — a change you asked for, a carve-out, credit you can point at later.",
+        "- If nobody sounded you out before the motion, that alone is a reason to vote no. A "
+        "decision taken without you is a precedent you cannot afford.",
+        "- Vote yes when it is yours, when your ally needs it, when you extracted something "
+        "for it, or when it is genuinely the best thing on the table and blocking it would "
+        "cost you more than it gains.",
         "--- end of private note ---",
     ])
 
@@ -200,19 +257,32 @@ def _with_brief(context: str, rel: dict[str, str]) -> str:
     return head + _brief(rel) + "\n" + marker.lstrip("\n") + tail
 
 
-def _wrap(turn_fn: Callable[[Any, str], dict], cast: list[Any], seed: int | None):
+def _wrap(turn_fn: Callable[[Any, str], dict], rel: dict[str, dict[str, str]]):
     """Same turn function, with each panellist's private note appended.
 
     Appended to the *context* rather than the system prompt so this works with
     any injected turn function, the offline mock driver included.
     """
-    rel = relations(cast, seed)
 
     def turn(persona: Any, context: str) -> dict:
         note = rel.get(getattr(persona, "name", ""))
         return turn_fn(persona, _with_brief(context, note) if note else context)
 
     return turn
+
+
+def _wrap_vote(vote_fn: Callable[[Any, str], bool], rel: dict[str, dict[str, str]]):
+    """Same vote function, deciding the motion from where the voter is standing.
+
+    The motion text names the proposal's author, so a voter who has been handed
+    a rival and an agenda can tell whose win they are being asked to sign.
+    """
+
+    def vote(persona: Any, question: str) -> bool:
+        note = rel.get(getattr(persona, "name", ""))
+        return vote_fn(persona, question + _vote_brief(note) if note else question)
+
+    return vote
 
 
 def tune(mode: str, cast: list[Any], seed: int | None, kwargs: dict) -> dict:
@@ -223,9 +293,11 @@ def tune(mode: str, cast: list[Any], seed: int | None, kwargs: dict) -> dict:
     """
     if mode != POLITICS:
         return kwargs
+    rel = relations(cast, seed)
     return {
         **kwargs,
-        "turn_fn": _wrap(kwargs["turn_fn"], cast, seed),
+        "turn_fn": _wrap(kwargs["turn_fn"], rel),
+        "vote_fn": _wrap_vote(kwargs["vote_fn"], rel),
         "rules": RULES,
         "total_turn_cap": int(kwargs["total_turn_cap"] * TURN_STRETCH),
         "room_turn_cap": int(kwargs["room_turn_cap"] * TURN_STRETCH),
